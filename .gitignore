@@ -17,3 +17,7 @@ dist/
 *.vault
 vault-export-*.json
 vault-export-*.csv
+
+# Migration ciphertext backups (never commit)
+.vault*.bak*
+*.vault.bak*

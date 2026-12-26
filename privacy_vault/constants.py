@@ -1,0 +1,15 @@
+"""Format and policy constants."""
+
+MAGIC = b"VLT1"
+VERSION = 1
+KDF_ID_PBKDF2_SHA256 = 1
+KDF_ITERATIONS = 600_000
+SALT_LEN = 16
+NONCE_LEN = 12
+TAG_LEN = 16
+AAD = b"vault-v1"
+
+DEFAULT_VAULT_NAME = ".vault"  # ~/.vault
+MIN_MASTER_LEN = 2
+PBKDF2_KEY_LEN = 32  # 256-bit
+CLIPBOARD_REMINDER_SECONDS = 30

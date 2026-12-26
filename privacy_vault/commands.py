@@ -1,15 +1,14 @@
 """Interactive menu command handlers (cmd_*)."""
 from __future__ import annotations
 
-import hmac
 import secrets
-import sys
 import time
 import uuid
 from pathlib import Path
 from typing import Any
 
-from .constants import MIN_MASTER_LEN, SALT_LEN
+from . import clipboard
+from .constants import CLIPBOARD_CLEAR_SECONDS, MIN_MASTER_LEN, RECOMMENDED_MASTER_LEN, SALT_LEN
 from .crypto import derive_key_scrypt
 from .i18n import LANG_EN, LANG_ZH, _label, t
 from .importers import (
@@ -22,14 +21,16 @@ from .importers import (
 from .storage import (
     Vault,
     _entries,
-    _find_entry,
     _is_valid_platform,
     _jitter,
     _now_iso,
     _platforms,
+    atomic_write,
+    find_entry_result,
     save_vault,
     verify_current_password,
 )
+
 
 def cmd_list_platforms(io: "IO", vault: Vault) -> None:
     plats = _platforms(vault)
@@ -38,42 +39,18 @@ def cmd_list_platforms(io: "IO", vault: Vault) -> None:
         return
     io.println("")
     io.println(t("menu.list_platforms", lang=vault.lang))
-    last_label = ""
-    for i, (name, body) in enumerate(sorted(plats.items())):
-        last_label = name
+    for idx, (name, body) in enumerate(sorted(plats.items()), start=1):
         cnt = len(body.get("entries", []))
-        io.println("  " + io.paint_kv(f"{i:>3}) {name}", f"({cnt})"))
-    if last_label:
-        io.set_status(t("platform.list_tail", lang=vault.lang, name=last_label))
+        io.println("  " + io.paint_kv(f"{idx}) {name}", f"({cnt})"))
+    io.println(t("platform.list_summary", lang=vault.lang, n=len(plats)))
 
 
-def cmd_show_platform(io: "IO", vault: Vault, name: str | None) -> None:
-    plats = _platforms(vault)
-    if not plats:
-        io.println(t("platform.empty", lang=vault.lang))
-        io.clear_last_msg()
-        return
-    if name is None:
-        names = sorted(plats.keys())
-        for i, n in enumerate(names):
-            io.println(f"  {i}) {n}")
-        choice = io.readline(t("platform.choose", lang=vault.lang))
-        try:
-            name = names[int(choice)]
-        except (ValueError, IndexError):
-            io.println(t("platform.not_found", lang=vault.lang))
-            return
-    name = name.lower()
-    if name not in plats:
-        io.println(t("platform.not_found", lang=vault.lang))
-        return
-    body = plats[name]
-    entries = body.get("entries", [])
+def _print_entry_listing(io: "IO", vault: Vault, name: str, entries: list[dict[str, Any]]) -> None:
     io.println(f"-- {name} ({len(entries)}) --")
-    for i, e in enumerate(entries):
+    for idx, e in enumerate(entries, start=1):
         io.println(
             "  "
-            + io.paint_kv("[{}]".format(i), "id={}".format(e.get("id", "")[:8]))
+            + io.paint_kv(f"[{idx}]", "id={}".format(e.get("id", "")[:8]))
             + "  "
             + io.paint_kv(_label("user", vault.lang), str(e.get("username", "")))
             + "  "
@@ -88,7 +65,65 @@ def cmd_show_platform(io: "IO", vault: Vault, name: str | None) -> None:
                 io.println("      " + io.paint_kv(_label(k, vault.lang), str(v_)))
         if e.get("notes"):
             io.println("      " + io.paint_kv(_label("notes", vault.lang), str(e["notes"])))
-    io.clear_last_msg()
+
+
+def cmd_show_platform(io: "IO", vault: Vault, name: str | None) -> None:
+    plats = _platforms(vault)
+    if not plats:
+        io.println(t("platform.empty", lang=vault.lang))
+        return
+    if name is None:
+        names = sorted(plats.keys())
+        for i, n in enumerate(names, start=1):
+            io.println(f"  {i}) {n}")
+        choice = io.readline(t("platform.choose_1based", lang=vault.lang)).strip()
+        if choice.isdigit() and 1 <= int(choice) <= len(names):
+            name = names[int(choice) - 1]
+        else:
+            candidate = choice.lower()
+            if candidate in plats:
+                name = candidate
+            else:
+                io.println(t("platform.not_found", lang=vault.lang))
+                return
+    name = name.lower()
+    if name not in plats:
+        io.println(t("platform.not_found", lang=vault.lang))
+        return
+    entries = plats[name].get("entries", [])
+    _print_entry_listing(io, vault, name, entries)
+
+
+def _prompt_entry_for_vault(io: "IO", vault: Vault, entries: list[dict[str, Any]], prompt: str) -> tuple[int, dict[str, Any]] | None:
+    sel = io.readline(prompt).strip()
+    res = find_entry_result(entries, sel)
+    if res.status == "ok" and res.index is not None and res.entry is not None:
+        return res.index, res.entry
+    if res.status == "ambiguous":
+        io.println(t("entry.ambiguous", lang=vault.lang))
+        for num, cand in res.candidates[:20]:
+            io.println(
+                "  "
+                + io.paint_kv(f"[{num + 1}]", f"id={str(cand.get('id', ''))[:8]}")
+                + "  "
+                + str(cand.get("username", ""))
+            )
+        io.println(t("entry.ambiguous_hint", lang=vault.lang))
+        return None
+    io.println(t("entry.not_found", lang=vault.lang))
+    return None
+
+
+def _clean_str_value(raw: str, current: str, *, allow_dash: bool = True) -> str | None:
+    """Return new value or None when unchanged (empty input).
+
+    Input `-` clears to "" when allow_dash=True.
+    """
+    if raw == "":
+        return None
+    if raw == "-":
+        return "" if allow_dash else None
+    return raw
 
 
 def cmd_add_entry(io: "IO", vault: Vault, platform: str | None) -> None:
@@ -98,16 +133,15 @@ def cmd_add_entry(io: "IO", vault: Vault, platform: str | None) -> None:
         return
     if name not in _platforms(vault):
         ans = io.readline(t("platform.create_q", lang=vault.lang, name=name)).strip().lower()
-        if ans != t("yes", lang=vault.lang):
+        if ans not in ("y", "yes", t("yes", lang=vault.lang).lower()):
             io.println(t("platform.not_found", lang=vault.lang))
             return
     username = io.readline(t("entry.username", lang=vault.lang)).strip()
     if not username:
         io.println(t("entry.username_required", lang=vault.lang))
         return
-    password = io.readline(t("entry.password", lang=vault.lang), secret=True)
+    password = io.readline(t("entry.password_prompt", lang=vault.lang), secret=True)
 
-    # Optional fields via sub-menu. Empty input (= pressing Enter) finishes.
     entry: dict[str, Any] = {
         "id": str(uuid.uuid4()),
         "title": "",
@@ -116,14 +150,14 @@ def cmd_add_entry(io: "IO", vault: Vault, platform: str | None) -> None:
         "url": "",
         "tags": [],
         "notes": "",
-        "fields": {"api_key": ""},  # reserved; will be removed if left blank
+        "fields": {"api_key": ""},
         "created_at": _now_iso(),
         "updated_at": _now_iso(),
     }
     while True:
         io.println(t("entry.optional_menu", lang=vault.lang))
         choice = io.readline("").strip()
-        if choice == "":
+        if choice in ("", "0"):
             break
         if choice == "1":
             entry["title"] = io.readline(
@@ -148,6 +182,7 @@ def cmd_add_entry(io: "IO", vault: Vault, platform: str | None) -> None:
             ).strip()
         else:
             io.println("?")
+            continue
         io.println(t("entry.optional_done", lang=vault.lang))
 
     if not entry["fields"].get("api_key"):
@@ -158,61 +193,76 @@ def cmd_add_entry(io: "IO", vault: Vault, platform: str | None) -> None:
     io.set_status(t("entry.added", lang=vault.lang))
 
 
+def _apply_update_text(entry: dict[str, Any], key: str, raw: str, *, allow_dash: bool = True) -> None:
+    if raw == "":
+        return
+    if raw == "-":
+        entry[key] = "" if allow_dash else entry[key]
+        return
+    entry[key] = raw
+
+
 def cmd_update_entry(io: "IO", vault: Vault) -> None:
     name = io.readline(t("platform.name", lang=vault.lang)).strip().lower()
     if name not in _platforms(vault):
         io.println(t("platform.not_found", lang=vault.lang))
         return
-    sel = io.readline(t("entry.idx", lang=vault.lang)).strip()
     entries = _entries(vault, name)
-    found = _find_entry(entries, sel)
+    found = _prompt_entry_for_vault(io, vault, entries, t("entry.idx_1based", lang=vault.lang))
     if not found:
-        io.println(t("entry.not_found", lang=vault.lang))
         return
-    idx, entry = found
+    _, entry = found
 
     while True:
-        io.println(t("entry.update_menu", lang=vault.lang))
+        io.println(t("entry.update_menu_v2", lang=vault.lang))
         choice = io.readline("").strip()
-        if choice == "":
+        if choice in ("", "0"):
             break
         if choice == "1":
             new_val = io.readline(
-                t("entry.update_prompt", lang=vault.lang, label="username", cur=entry.get("username", ""))
+                t("entry.update_prompt_v2", lang=vault.lang, label="username", cur=entry.get("username", ""))
             ).strip()
-            if new_val:
-                entry["username"] = new_val
+            if new_val == "-":
+                io.println(t("entry.username_keep_nonempty", lang=vault.lang))
+            else:
+                _apply_update_text(entry, "username", new_val)
         elif choice == "2":
-            new_val = io.readline(t("entry.password", lang=vault.lang), secret=True)
-            if new_val:
-                entry["password"] = new_val
+            new_val = io.readline(t("entry.update_password_prompt", lang=vault.lang), secret=True)
+            _apply_update_text(entry, "password", new_val)
         elif choice == "3":
             new_val = io.readline(
-                t("entry.update_prompt", lang=vault.lang, label="title", cur=entry.get("title", ""))
+                t("entry.update_prompt_v2", lang=vault.lang, label="title", cur=entry.get("title", ""))
             ).strip()
-            entry["title"] = new_val
+            _apply_update_text(entry, "title", new_val)
         elif choice == "4":
             new_val = io.readline(
-                t("entry.update_prompt", lang=vault.lang, label="url", cur=entry.get("url", ""))
+                t("entry.update_prompt_v2", lang=vault.lang, label="url", cur=entry.get("url", ""))
             ).strip()
-            entry["url"] = new_val
+            _apply_update_text(entry, "url", new_val)
         elif choice == "5":
+            fields = entry.setdefault("fields", {})
+            cur = str(fields.get("api_key", ""))
             new_val = io.readline(
-                t("entry.update_prompt", lang=vault.lang, label="API_KEY", cur=entry.get("fields", {}).get("api_key", ""))
+                t("entry.update_prompt_v2", lang=vault.lang, label="API_KEY", cur=cur)
             ).strip()
-            entry.setdefault("fields", {})["api_key"] = new_val
+            if new_val == "-":
+                fields.pop("api_key", None)
+            elif new_val != "":
+                fields["api_key"] = new_val
         elif choice == "6":
             cur = ",".join(entry.get("tags", []))
             new_val = io.readline(
-                t("entry.update_prompt", lang=vault.lang, label="tags", cur=cur)
+                t("entry.update_prompt_v2", lang=vault.lang, label="tags", cur=cur)
             ).strip()
-            if new_val:
+            if new_val == "-":
+                entry["tags"] = []
+            elif new_val != "":
                 entry["tags"] = [x.strip() for x in new_val.split(",") if x.strip()]
         elif choice == "7":
             new_val = io.readline(
-                t("entry.update_prompt", lang=vault.lang, label="notes", cur=entry.get("notes", ""))
+                t("entry.update_prompt_v2", lang=vault.lang, label="notes", cur=entry.get("notes", ""))
             ).strip()
-            entry["notes"] = new_val
+            _apply_update_text(entry, "notes", new_val)
         else:
             io.println("?")
             continue
@@ -228,11 +278,9 @@ def cmd_delete_entry(io: "IO", vault: Vault) -> None:
     if name not in _platforms(vault):
         io.println(t("platform.not_found", lang=vault.lang))
         return
-    sel = io.readline(t("entry.idx", lang=vault.lang)).strip()
     entries = _entries(vault, name)
-    found = _find_entry(entries, sel)
+    found = _prompt_entry_for_vault(io, vault, entries, t("entry.idx_1based", lang=vault.lang))
     if not found:
-        io.println(t("entry.not_found", lang=vault.lang))
         return
     idx, entry = found
     confirm = io.readline(t("entry.confirm_delete", lang=vault.lang, title=entry.get("username", "?"))).strip()
@@ -252,20 +300,37 @@ def cmd_get_secret(io: "IO", vault: Vault) -> None:
     if name not in plats:
         io.println(t("platform.not_found", lang=vault.lang))
         return
-    sel = io.readline(t("get.entry", lang=vault.lang)).strip()
-    found = _find_entry(plats[name]["entries"], sel)
+    found = _prompt_entry_for_vault(io, vault, plats[name].get("entries", []), t("get.entry_1based", lang=vault.lang))
     if not found:
-        io.println(t("get.not_found", lang=vault.lang))
         return
     _, entry = found
-    io.println("  " + io.paint_kv(_label("user", vault.lang), str(entry.get("username", ""))))
-    io.println("  " + io.paint_kv(_label("password", vault.lang), str(entry.get("password", ""))))
-    if entry.get("fields"):
-        for k, v in entry["fields"].items():
-            io.println("  " + io.paint_kv(f"field[{k}]", str(v)))
-    io.println(t("get.printed", lang=vault.lang))
-    _remind_clipboard_clear()
-    io.clear_last_msg()
+
+    choice = io.readline(t("get.action_menu", lang=vault.lang)).strip().lower()
+    if choice == "1":
+        io.println("  " + io.paint_kv(_label("user", vault.lang), str(entry.get("username", ""))))
+        io.println("  " + io.paint_kv(_label("password", vault.lang), str(entry.get("password", ""))))
+        if entry.get("fields"):
+            for k, v in entry["fields"].items():
+                io.println("  " + io.paint_kv(f"field[{k}]", str(v)))
+        io.println(t("get.printed_honest", lang=vault.lang))
+        return
+    if choice == "2":
+        pwd = str(entry.get("password", ""))
+        if not pwd:
+            io.println(t("get.empty_password", lang=vault.lang))
+            return
+        secret_bytes = pwd.encode("utf-8")
+        if not clipboard.copy_secret(secret_bytes):
+            io.println(t("get.clipboard_fail", lang=vault.lang))
+            return
+        scheduled = clipboard.schedule_clipboard_clear(secret_bytes, CLIPBOARD_CLEAR_SECONDS)
+        if scheduled:
+            io.set_status(t("get.copied", lang=vault.lang, n=int(CLIPBOARD_CLEAR_SECONDS)))
+        else:
+            io.println(t("get.copied_no_cleaner", lang=vault.lang))
+        return
+    # 0 / empty / anything else: return without displaying secret
+    return
 
 
 def cmd_search(io: "IO", vault: Vault) -> None:
@@ -291,7 +356,6 @@ def cmd_search(io: "IO", vault: Vault) -> None:
                 matches.append((name, e))
     if not matches:
         io.println(t("search.empty", lang=vault.lang))
-        io.clear_last_msg()
         return
     io.println(t("search.results", lang=vault.lang, n=len(matches)))
     for name, e in matches:
@@ -303,7 +367,6 @@ def cmd_search(io: "IO", vault: Vault) -> None:
             + "  "
             + io.paint_kv(_label("title", vault.lang), str(e.get("title", "")))
         )
-    io.clear_last_msg()
 
 
 def cmd_rename_platform(io: "IO", vault: Vault) -> None:
@@ -348,6 +411,10 @@ def cmd_change_password(io: "IO", vault: Vault) -> None:
             io.println(t("init.mismatch", lang=vault.lang))
             continue
         break
+    if len(new) < RECOMMENDED_MASTER_LEN:
+        io.println(
+            t("init.weak_warn", lang=vault.lang, n=RECOMMENDED_MASTER_LEN, min=MIN_MASTER_LEN)
+        )
     new_salt = secrets.token_bytes(SALT_LEN)
     new_key = derive_key_scrypt(
         new, new_salt, n=1 << vault._kdf_n_log2, r=vault._kdf_r, p=vault._kdf_p
@@ -362,27 +429,39 @@ def cmd_change_password(io: "IO", vault: Vault) -> None:
     io.set_status(t("pwd.changed", lang=vault.lang))
 
 
+def _export_with_confirm(io: "IO", vault: Vault, path_in: str, write_fn) -> None:
+    dest = Path(path_in)
+    if dest.exists():
+        ans = io.readline(t("io.overwrite_q", lang=vault.lang, path=path_in)).strip().lower()
+        if ans not in ("y", "yes"):
+            io.println(t("io.export_cancelled", lang=vault.lang))
+            return
+    io.println(t("io.export_warn", lang=vault.lang))
+    try:
+        write_fn(dest)
+    except OSError as exc:
+        io.println(t("save.fail", lang=vault.lang, err=exc))
+        return
+    io.set_status(t("io.exported", lang=vault.lang, path=path_in))
+
+
 def cmd_import_export(io: "IO", vault: Vault) -> None:
     io.println(t("io.menu", lang=vault.lang))
     choice = io.readline(t("io.choice", lang=vault.lang)).strip().lower()
     if choice == "a":
         path = _default_export_path("json")
         path_in = io.readline(t("io.export_path", lang=vault.lang, default=path)).strip() or path
-        io.println(t("io.export_warn", lang=vault.lang))
-        atomic_write(Path(path_in), vault.to_json())
+        _export_with_confirm(io, vault, path_in, lambda dest: atomic_write(dest, vault.to_json()))
     elif choice == "b":
         path = _default_export_path("csv")
         path_in = io.readline(t("io.export_path", lang=vault.lang, default=path)).strip() or path
-        io.println(t("io.export_warn", lang=vault.lang))
-        _export_csv(Path(path_in), vault)
+        _export_with_confirm(io, vault, path_in, lambda dest: _export_csv(dest, vault))
     elif choice == "c":
         src = Path(io.readline(t("io.import_path", lang=vault.lang)).strip())
-        dry = io.readline(t("io.dryrun_q", lang=vault.lang)).strip().lower() != "n"
-        _import_json(io, vault, src, dry)
+        _import_json(io, vault, src, dry=False)
     elif choice == "d":
         src = Path(io.readline(t("io.import_path", lang=vault.lang)).strip())
-        dry = io.readline(t("io.dryrun_q", lang=vault.lang)).strip().lower() != "n"
-        _import_csv(io, vault, src, dry)
+        _import_csv(io, vault, src, dry=False)
     elif choice == "f":
         src = Path(io.readline(t("io.import_path", lang=vault.lang)).strip())
         _import_browser_csv(io, vault, src)
@@ -394,14 +473,4 @@ def cmd_language(io: "IO", vault: Vault) -> None:
     new_lang = LANG_ZH if vault.lang == LANG_EN else LANG_EN
     vault.lang = new_lang
     save_vault(vault)
-    io.set_status(t("lang.switched", lang=vault.lang).format(lang=new_lang))
-
-
-
-def _remind_clipboard_clear() -> None:
-    """Print reminder to clear terminal; we do NOT touch the system clipboard."""
-    try:
-        sys.stdout.write(f"\n*** {t('get.printed', lang=LANG_EN)} ***\n")
-        sys.stdout.flush()
-    except Exception:
-        pass
+    io.set_status(t("lang.switched", lang=vault.lang))

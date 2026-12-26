@@ -29,6 +29,7 @@ from .constants import (
     LEGACY_VERSION,
     MAX_UNLOCK_ATTEMPTS,
     MIN_MASTER_LEN,
+    RECOMMENDED_MASTER_LEN,
     SCRYPT_N_LOG2,
     SCRYPT_P,
     SCRYPT_R,
@@ -100,15 +101,19 @@ def _invoke(cmd: Command, io: IO, vault: Vault) -> None:
         cmd.handler(io, vault)
 
 
-def run_repl(vault: Vault) -> None:
-    io = IO()
+def run_repl(vault: Vault, io_obj: IO | None = None) -> None:
+    io = io_obj or IO()
     dispatch: dict[str, Command] = {str(i): cmd for i, cmd in enumerate(COMMANDS, 1)}
     interrupt_count = 0
     while True:
         io.flush_last_highlighted()
         _print_menu(vault)
         choice = io.read_menu_choice()
-        if choice in ("", "0", "q", "quit"):
+        if choice == "":
+            # Empty Enter never quits; simply re-display the menu.
+            interrupt_count = 0
+            continue
+        if choice in ("0", "q", "quit"):
             _save_and_quit(io, vault)
             return
         if choice == "\x03":
@@ -138,6 +143,7 @@ def run_repl(vault: Vault) -> None:
 
 
 def _save_and_quit(io: IO, vault: Vault) -> None:
+    io.clear_last_msg()
     try:
         save_vault(vault)
         io.println(t("save.ok", lang=vault.lang))
@@ -173,6 +179,8 @@ def _prompt_new_password(lang: str, password_reader: Callable[..., str]) -> str:
         if pwd != pwd2:
             print(t("init.mismatch", lang=lang))
             continue
+        if len(pwd) < RECOMMENDED_MASTER_LEN:
+            print(t("init.weak_warn", lang=lang, n=RECOMMENDED_MASTER_LEN, min=MIN_MASTER_LEN))
         return pwd
 
 
@@ -264,14 +272,21 @@ def _run_migrate_cli(
 
 def main(argv: list[str] | None = None) -> int:
     pre_lang = detect_startup_lang()
+    epilog = (
+        "Vault path priority / 路径优先级: --vault > VAULT_PATH env > ~/.vault\n\n"
+        "Examples / 示例:\n"
+        "  .venv/bin/python vault.py --vault ./.vault\n"
+        "  .venv/bin/python vault.py --vault ./.vault --migrate\n"
+        "  VAULT_PATH=/path/to/.vault .venv/bin/python -m privacy_vault\n"
+    )
     parser = argparse.ArgumentParser(
         description=t("title", lang=pre_lang),
-        epilog="Default vault path: ~/.vault (override with --vault or VAULT_PATH).",
+        epilog=epilog,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("--vault", help="path to vault file")
-    parser.add_argument("--migrate", action="store_true", help="explicitly migrate a v1 vault to v2")
-    parser.add_argument("--lang", choices=list(SUPPORTED_LANGS), default=None, help="startup language")
-    parser.add_argument("--init", action="store_true", help=argparse.SUPPRESS)  # removed in next commit
+    parser.add_argument("--vault", help="path to vault file (overrides VAULT_PATH and ~/.vault)")
+    parser.add_argument("--migrate", action="store_true", help="explicitly migrate a v1 vault to v2 (never run implicitly)")
+    parser.add_argument("--lang", choices=list(SUPPORTED_LANGS), default=None, help="startup language override (zh/en)")
     args = parser.parse_args(argv)
 
     lang = detect_startup_lang(args.lang)
@@ -289,6 +304,7 @@ def main(argv: list[str] | None = None) -> int:
         password = _prompt_new_password(lang, getpass.getpass)
         vault = create_vault(path, password, lang=lang)
         print(t("init.created", lang=lang))
+        run_repl(vault)
         return 0
 
     try:

@@ -143,25 +143,26 @@ def create_vault(path: Path, password: str, lang: str = LANG_EN) -> Vault:
     return vault
 
 
-def load_vault(path: Path, password: str, *, sleep_fn=time.sleep) -> Vault | None:
+def load_vault(path: Path, password: str, *, sleep_fn: Any = None) -> Vault | None:
     """Load and decrypt a v2 vault. Returns None on bad password or corrupt data.
 
     Raises LegacyVaultError if the file is a legacy v1 vault (must be migrated
     explicitly first). Malformed headers never escape as raw tracebacks here;
     they are reported via ValueError so callers can print friendly messages.
     """
+    sleeper = sleep_fn if sleep_fn is not None else time.sleep
     if not path.exists():
         return None
     blob = path.read_bytes()
     try:
         version = peek_file_version(path)
     except ValueError:
-        sleep_fn(_jitter())
+        sleeper(_jitter())
         return None
     if version == 1:
         raise LegacyVaultError("vault uses legacy v1 format; run with --migrate first")
     if version != VERSION:
-        sleep_fn(_jitter())
+        sleeper(_jitter())
         return None
     try:
         header = unpack_header(blob)
@@ -171,7 +172,7 @@ def load_vault(path: Path, password: str, *, sleep_fn=time.sleep) -> Vault | Non
         plaintext = decrypt_from_bytes(key, blob)
         v_obj = Vault.from_json(plaintext)
     except ValueError:
-        sleep_fn(_jitter())
+        sleeper(_jitter())
         return None
     v_obj.path = path
     v_obj._key = key
@@ -247,17 +248,59 @@ def _entries(vault: Vault, platform: str) -> list[dict[str, Any]]:
     return plats[platform]["entries"]
 
 
-def _find_entry(entries: list[dict[str, Any]], selector: str) -> tuple[int, dict[str, Any]] | None:
-    if not entries:
-        return None
-    if selector.isdigit():
-        idx = int(selector)
-        if 0 <= idx < len(entries):
-            return idx, entries[idx]
-    low = selector.lower()
+@dataclass
+class FindResult:
+    status: str  # "ok" | "none" | "ambiguous"
+    index: int | None = None
+    entry: dict[str, Any] | None = None
+    candidates: list[tuple[int, dict[str, Any]]] = field(default_factory=list)
+
+
+def find_entry_result(entries: list[dict[str, Any]], selector: str) -> FindResult:
+    """Resolve an entry selector in deterministic priority order.
+
+    1. Exact full `id` match.
+    2. `id` prefix of length >= 4 (matches the 8-char short id shown in lists):
+       unique -> ok, multiple -> ambiguous (never silently picks the first).
+    3. Pure digits in 1..len(entries) -> 1-based index.
+    4. Case-insensitive substring match on `username`: unique -> ok,
+       multiple -> ambiguous, zero -> none.
+    """
+    sel = (selector or "").strip()
+    if not sel or not entries:
+        return FindResult("none")
+
     for i, e in enumerate(entries):
-        if e.get("username", "").lower().find(low) >= 0:
-            return i, e
+        eid = str(e.get("id", ""))
+        if eid and eid == sel:
+            return FindResult("ok", index=i, entry=e)
+
+    if len(sel) >= 4:
+        low_sel = sel.lower()
+        pref = [(i, e) for i, e in enumerate(entries) if str(e.get("id", "")).lower().startswith(low_sel)]
+        if len(pref) == 1:
+            return FindResult("ok", index=pref[0][0], entry=pref[0][1])
+        if len(pref) > 1:
+            return FindResult("ambiguous", candidates=pref)
+
+    if sel.isdigit():
+        idx = int(sel) - 1
+        if 0 <= idx < len(entries):
+            return FindResult("ok", index=idx, entry=entries[idx])
+
+    low = sel.lower()
+    sub = [(i, e) for i, e in enumerate(entries) if low in str(e.get("username", "")).lower()]
+    if len(sub) == 1:
+        return FindResult("ok", index=sub[0][0], entry=sub[0][1])
+    if len(sub) > 1:
+        return FindResult("ambiguous", candidates=sub)
+    return FindResult("none")
+
+
+def _find_entry(entries: list[dict[str, Any]], selector: str) -> tuple[int, dict[str, Any]] | None:
+    res = find_entry_result(entries, selector)
+    if res.status == "ok" and res.index is not None and res.entry is not None:
+        return res.index, res.entry
     return None
 
 

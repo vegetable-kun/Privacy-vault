@@ -25,29 +25,39 @@ NO_SLEEP = lambda _: None  # noqa: E731
 
 
 class FakeIO(v.IO):
-    def __init__(self, inputs: list[str]) -> None:
-        super().__init__()
+    """Scripted IO; captures both println and menu output into one buffer."""
+
+    def __init__(self, inputs: list[str], color: bool = False) -> None:
+        super().__init__(force_color=color)
         self._inputs = list(inputs)
         self._buf = io.StringIO()
+        self.prompts: list[str] = []
 
     def readline(self, prompt: str = "", secret: bool = False) -> str:  # type: ignore[override]
-        if prompt:
-            self._buf.write(prompt)
+        self.prompts.append(prompt)
+        self._buf.write(prompt)
         if not self._inputs:
+            self._buf.write("\n")
             return ""
         val = self._inputs.pop(0)
-        self._buf.write("*\n" if secret else val + "\n")
+        self._buf.write(("*\n" if secret else val + "\n"))
         return val
 
     def println(self, msg: str = "") -> None:
         self._buf.write(msg + "\n")
-        if msg:
-            self.last_msg = msg
 
     def flush_last_highlighted(self) -> None:
         if self.last_msg:
-            self._buf.write(f"{self.ANSI_GOLD}{self.last_msg}{self.ANSI_RESET}\n")
+            if self.color_enabled:
+                self._buf.write(f"{self.ANSI_GOLD}{self.last_msg}{self.ANSI_RESET}\n")
+            else:
+                self._buf.write(f"{self.last_msg}\n")
             self.last_msg = ""
+
+    def paint_kv(self, key: str, value: str) -> str:
+        if not self.color_enabled:
+            return f"{key}: {value}"
+        return f"{self.ANSI_CYAN}{key}{self.ANSI_RESET}: {self.ANSI_GOLD}{value}{self.ANSI_RESET}"
 
     def output(self) -> str:
         return self._buf.getvalue()
@@ -158,12 +168,16 @@ class ReplTests(VaultTestCase):
         self.assertEqual(v.STRINGS["en"]["menu.title"], "==== Secrets Vault Menu ====")
 
     def test_last_msg_highlight(self) -> None:
-        fake = FakeIO([])
+        fake = FakeIO([], color=True)
         fake.println("Entry added.")
-        self.assertEqual(fake.last_msg, "Entry added.")
+        self.assertEqual(fake.last_msg, "")
+        fake.flush_last_highlighted()
+        self.assertEqual(fake.output().count("Entry added."), 1)
+        self.assertNotIn(v.IO.ANSI_GOLD, fake.output())
+        fake.set_status("Status OK")
         fake.flush_last_highlighted()
         self.assertIn(v.IO.ANSI_GOLD, fake.output())
-        self.assertIn("Entry added.", fake.output())
+        self.assertEqual(fake.output().count("Status OK"), 1)
         self.assertEqual(fake.last_msg, "")
 
     def test_update_entry_submenu(self) -> None:
@@ -173,7 +187,7 @@ class ReplTests(VaultTestCase):
              "title": "old", "url": "", "tags": [], "notes": "",
              "fields": {}, "created_at": "", "updated_at": ""}
         ]}
-        inputs = ["github", "0", "1", "alice2", "3", "new title", "7", "updated", ""]
+        inputs = ["github", "1", "1", "alice2", "3", "new title", "7", "updated", ""]
         fake = FakeIO(inputs)
         v.cmd_update_entry(fake, vault)
         e = v._platforms(vault)["github"]["entries"][0]
@@ -183,7 +197,7 @@ class ReplTests(VaultTestCase):
         self.assertEqual(e["password"], "s3cret")
 
     def test_paint_kv(self) -> None:
-        fake = FakeIO([])
+        fake = FakeIO([], color=True)
         line = fake.paint_kv("user", "alice")
         self.assertIn(v.IO.ANSI_CYAN, line)
         self.assertIn(v.IO.ANSI_GOLD, line)
@@ -196,7 +210,7 @@ class ReplTests(VaultTestCase):
              "notes": "n", "fields": {"api_key": "k"},
              "created_at": "", "updated_at": ""}
         ]}
-        fake = FakeIO([])
+        fake = FakeIO([], color=True)
         v.cmd_show_platform(fake, vault, "github")
         out = fake.output()
         self.assertIn(v.IO.ANSI_CYAN, out)
@@ -230,7 +244,8 @@ class ReplTests(VaultTestCase):
         v._platforms(vault)["b"] = {"entries": []}
         fake = FakeIO([])
         v.cmd_list_platforms(fake, vault)
-        self.assertIn("共列出", fake.last_msg)
+        self.assertEqual(fake.last_msg, "")
+        self.assertIn("共 2 个平台", fake.output())
 
     def test_show_platform_no_highlight(self) -> None:
         vault = self.make_vault("pw", lang="zh")
@@ -261,10 +276,13 @@ class ReplTests(VaultTestCase):
              "title": "", "tags": [], "notes": "", "fields": {},
              "created_at": "", "updated_at": ""}
         ]}
-        fake = FakeIO(["github", "0", ""])
+        fake = FakeIO(["github", "1", "7", "changed note", ""])
         v.cmd_update_entry(fake, vault)
         self.assertEqual(fake.output().count("条目已更新"), 0)
         self.assertEqual(fake.last_msg, "条目已更新。")
+        fake.flush_last_highlighted()
+        self.assertEqual(fake.output().count("条目已更新。"), 1)
+        self.assertEqual(fake.last_msg, "")
 
     def test_interrupt_warn_string(self) -> None:
         self.assertIn("再按一次", v.STRINGS["zh"]["interrupt.warn"])
@@ -338,7 +356,11 @@ class BrowserCsvImportTests(VaultTestCase):
             "https://gitlab.example.co.uk,u2,p2\n",
             encoding="utf-8",
         )
-        v._import_browser_csv(FakeIO([""]), vault, src)
+        before = vault.data.copy()
+        v._import_browser_csv(FakeIO(["no"]), vault, src)
+        self.assertEqual(v._platforms(vault), {})
+        self.assertEqual(vault.data["platforms"], {})
+        v._import_browser_csv(FakeIO([]), vault, src, dry=True)
         self.assertEqual(v._platforms(vault), {})
         v._import_browser_csv(FakeIO(["yes"]), vault, src)
         plats = v._platforms(vault)
@@ -364,7 +386,7 @@ class BrowserCsvImportTests(VaultTestCase):
 if __name__ == "__main__":
     loader = unittest.defaultTestLoader
     suite = unittest.TestSuite()
-    for mod_name in ("test_crypto_format", "test_migration", "test_vault"):
+    for mod_name in ("test_crypto_format", "test_migration", "test_import_export", "test_cli_commands", "test_vault"):
         suite.addTests(loader.loadTestsFromName(mod_name))
     runner = unittest.TextTestRunner(verbosity=2)
     result = runner.run(suite)

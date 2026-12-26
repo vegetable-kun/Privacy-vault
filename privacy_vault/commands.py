@@ -11,6 +11,7 @@ from . import clipboard
 from .constants import CLIPBOARD_CLEAR_SECONDS, MIN_MASTER_LEN, RECOMMENDED_MASTER_LEN, SALT_LEN
 from .crypto import derive_key_scrypt
 from .i18n import LANG_EN, LANG_ZH, _label, t
+from .passwords import ask_password_with_generator
 from .importers import (
     _default_export_path,
     _export_csv,
@@ -140,7 +141,13 @@ def cmd_add_entry(io: "IO", vault: Vault, platform: str | None) -> None:
     if not username:
         io.println(t("entry.username_required", lang=vault.lang))
         return
-    password = io.readline(t("entry.password_prompt", lang=vault.lang), secret=True)
+    password, _generated = ask_password_with_generator(
+        read_secret=lambda p: io.readline(p, secret=True),
+        read_line=lambda p: io.readline(p),
+        print_line=io.println,
+        lang=vault.lang,
+        prompt=t("entry.password_gen_hint", lang=vault.lang),
+    )
 
     entry: dict[str, Any] = {
         "id": str(uuid.uuid4()),
@@ -180,6 +187,22 @@ def cmd_add_entry(io: "IO", vault: Vault, platform: str | None) -> None:
             entry["notes"] = io.readline(
                 t("entry.optional_menu_cur", lang=vault.lang, field=t("entry.notes", lang=vault.lang).rstrip("：: "), label="notes")
             ).strip()
+        elif choice == "6":
+            kv = io.readline(t("entry.custom_field_prompt", lang=vault.lang))
+            parsed = _parse_key_value(kv)
+            if parsed is None:
+                io.println(t("entry.field_invalid", lang=vault.lang))
+                continue
+            k, v_ = parsed
+            if k == "api_key" and v_ == "":
+                entry["fields"].pop("api_key", None)
+            else:
+                entry["fields"][k] = v_
+            io.println(t("entry.field_saved", lang=vault.lang, name=k))
+            continue
+        elif choice == "7":
+            _prompt_delete_custom_field(io, vault, entry)
+            continue
         else:
             io.println("?")
             continue
@@ -191,6 +214,41 @@ def cmd_add_entry(io: "IO", vault: Vault, platform: str | None) -> None:
     _entries(vault, name).append(entry)
     save_vault(vault)
     io.set_status(t("entry.added", lang=vault.lang))
+
+
+def _parse_key_value(raw: str) -> tuple[str, str] | None:
+    """Parse 'key=value' on the first '='. Key must be non-empty and contain no '='."""
+    text = raw.strip()
+    if not text or "=" not in text:
+        return None
+    key, val = text.split("=", 1)
+    key = key.strip()
+    val = val.strip()
+    if not key or "=" in key or len(key) > 64 or "\n" in key:
+        return None
+    return key, val
+
+
+def _prompt_delete_custom_field(io: "IO", vault: Vault, entry: dict[str, Any]) -> None:
+    fields = entry.setdefault("fields", {})
+    if not fields:
+        io.println(t("entry.no_fields", lang=vault.lang))
+        return
+    keys = sorted(fields.keys())
+    for idx, k in enumerate(keys, start=1):
+        io.println(f"  {idx}) {k}")
+    sel = io.readline(t("entry.delete_field_prompt", lang=vault.lang)).strip()
+    if not sel:
+        return
+    if sel.isdigit() and 1 <= int(sel) <= len(keys):
+        target = keys[int(sel) - 1]
+    elif sel in fields:
+        target = sel
+    else:
+        io.println(t("entry.field_missing", lang=vault.lang))
+        return
+    fields.pop(target, None)
+    io.println(t("entry.field_deleted", lang=vault.lang, name=target))
 
 
 def _apply_update_text(entry: dict[str, Any], key: str, raw: str, *, allow_dash: bool = True) -> None:
@@ -227,7 +285,13 @@ def cmd_update_entry(io: "IO", vault: Vault) -> None:
             else:
                 _apply_update_text(entry, "username", new_val)
         elif choice == "2":
-            new_val = io.readline(t("entry.update_password_prompt", lang=vault.lang), secret=True)
+            new_val, _gen = ask_password_with_generator(
+                read_secret=lambda p: io.readline(p, secret=True),
+                read_line=lambda p: io.readline(p),
+                print_line=io.println,
+                lang=vault.lang,
+                prompt=t("entry.update_password_gen_hint", lang=vault.lang),
+            )
             _apply_update_text(entry, "password", new_val)
         elif choice == "3":
             new_val = io.readline(
@@ -263,6 +327,19 @@ def cmd_update_entry(io: "IO", vault: Vault) -> None:
                 t("entry.update_prompt_v2", lang=vault.lang, label="notes", cur=entry.get("notes", ""))
             ).strip()
             _apply_update_text(entry, "notes", new_val)
+        elif choice == "8":
+            kv = io.readline(t("entry.custom_field_prompt", lang=vault.lang))
+            parsed = _parse_key_value(kv)
+            if parsed is None:
+                io.println(t("entry.field_invalid", lang=vault.lang))
+                continue
+            k, v_ = parsed
+            entry.setdefault("fields", {})[k] = v_
+            io.println(t("entry.field_saved", lang=vault.lang, name=k))
+            continue
+        elif choice == "9":
+            _prompt_delete_custom_field(io, vault, entry)
+            continue
         else:
             io.println("?")
             continue

@@ -38,6 +38,7 @@ from .constants import (
     VERSION,
 )
 from .i18n import LANG_EN, SUPPORTED_LANGS, STRINGS, detect_startup_lang, t
+from .passwords import ask_password_with_generator
 from .io import IO
 from .legacy_v1 import unpack_header_v1  # noqa: F401  (re-exported for diagnostics/tests)
 from .migration import MigrationError, migrate_v1_to_v2, read_v1_plaintext, summarize_vault
@@ -169,12 +170,29 @@ def _cli_command_for(path: Path, extra: str = "") -> str:
     return f"{base} {extra}".strip()
 
 
-def _prompt_new_password(lang: str, password_reader: Callable[..., str]) -> str:
+def _prompt_new_password(
+    lang: str,
+    password_reader: Callable[[str], str],
+    line_reader: Callable[[str], str] | None = None,
+) -> str:
+    line_fn = line_reader or input
     while True:
-        pwd = password_reader(t("init.master_prompt", lang=lang, n=MIN_MASTER_LEN))
+        pwd, generated = ask_password_with_generator(
+            read_secret=password_reader,
+            read_line=line_fn,
+            print_line=print,
+            lang=lang,
+            prompt=t("init.master_prompt", lang=lang, n=MIN_MASTER_LEN),
+        )
         if len(pwd) < MIN_MASTER_LEN:
             print(t("init.short", lang=lang, n=MIN_MASTER_LEN))
             continue
+        if generated:
+            # Candidate was already displayed once and explicitly accepted with 'y';
+            # do not force retyping a random password.
+            if len(pwd) < RECOMMENDED_MASTER_LEN:
+                print(t("init.weak_warn", lang=lang, n=RECOMMENDED_MASTER_LEN, min=MIN_MASTER_LEN))
+            return pwd
         pwd2 = password_reader(t("init.master_confirm", lang=lang))
         if pwd != pwd2:
             print(t("init.mismatch", lang=lang))

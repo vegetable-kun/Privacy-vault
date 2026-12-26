@@ -19,6 +19,8 @@ try:
     from privacy_vault import io as _io_mod
     from privacy_vault import legacy_v1 as _legacy_v1
     from privacy_vault import migration as _migration
+    from privacy_vault import passwords as _passwords
+    from privacy_vault import clipboard as _clipboard
     from privacy_vault import storage as _storage
     from privacy_vault.cli import main, run_repl
 except ImportError as _exc:
@@ -35,7 +37,7 @@ except ImportError as _exc:
         raise SystemExit(1) from None
     raise
 
-for _mod in (_cli, _commands, _crypto, _i18n, _importers, _io_mod, _legacy_v1, _migration, _storage):
+for _mod in (_cli, _commands, _crypto, _i18n, _importers, _io_mod, _legacy_v1, _migration, _passwords, _clipboard, _storage):
     for _name in dir(_mod):
         if not _name.startswith("__") and _name not in globals():
             globals()[_name] = getattr(_mod, _name)

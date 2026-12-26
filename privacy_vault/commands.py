@@ -2,14 +2,15 @@
 from __future__ import annotations
 
 import hmac
+import secrets
 import sys
 import time
 import uuid
 from pathlib import Path
 from typing import Any
 
-from .constants import KDF_ITERATIONS, MIN_MASTER_LEN, SALT_LEN
-from .crypto import derive_key
+from .constants import MIN_MASTER_LEN, SALT_LEN
+from .crypto import derive_key_scrypt
 from .i18n import LANG_EN, LANG_ZH, _label, t
 from .importers import (
     _default_export_path,
@@ -19,13 +20,15 @@ from .importers import (
     _import_json,
 )
 from .storage import (
+    Vault,
     _entries,
     _find_entry,
     _is_valid_platform,
+    _jitter,
     _now_iso,
-    _peek_salt,
     _platforms,
     save_vault,
+    verify_current_password,
 )
 
 def cmd_list_platforms(io: "IO", vault: Vault) -> None:
@@ -331,7 +334,7 @@ def cmd_rename_platform(io: "IO", vault: Vault) -> None:
 
 def cmd_change_password(io: "IO", vault: Vault) -> None:
     old = io.readline(t("pwd.change_old", lang=vault.lang), secret=True)
-    if not vault._key or not hmac.compare_digest(derive_key(old, _peek_salt(vault), KDF_ITERATIONS), vault._key):
+    if not verify_current_password(vault, old):
         time.sleep(_jitter())
         io.println(t("unlock.fail", lang=vault.lang))
         return
@@ -346,10 +349,16 @@ def cmd_change_password(io: "IO", vault: Vault) -> None:
             continue
         break
     new_salt = secrets.token_bytes(SALT_LEN)
-    new_key = derive_key(new, new_salt, KDF_ITERATIONS)
-    vault._key = new_key
-    vault._salt = new_salt
-    save_vault(vault)
+    new_key = derive_key_scrypt(
+        new, new_salt, n=1 << vault._kdf_n_log2, r=vault._kdf_r, p=vault._kdf_p
+    )
+    old_state = (vault._key, vault._salt)
+    vault._key, vault._salt = new_key, new_salt
+    try:
+        save_vault(vault)
+    except Exception:
+        vault._key, vault._salt = old_state
+        raise
     io.set_status(t("pwd.changed", lang=vault.lang))
 
 

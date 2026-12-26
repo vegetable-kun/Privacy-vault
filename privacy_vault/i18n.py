@@ -93,6 +93,18 @@ STRINGS: dict[str, dict[str, str]] = {
         "err.json": "JSON error: {err}",
         "err.generic": "Error: {err}",
         "interrupt.warn": "Are you sure? Press Ctrl+C again to quit immediately.",
+        "init.weak_warn": "WARNING: master password is shorter than {n} characters and is vulnerable to offline brute force (hard minimum: {min}).",
+        "v1.migrate_required": "This vault uses the legacy v1 format and will NOT be modified automatically.\nRun explicit migration first:\n  {cmd}",
+        "migrate.title": "Vault migration: v1 -> v2 (Scrypt + standard AES-256-GCM)",
+        "migrate.missing": "Vault file not found: {path}",
+        "migrate.bad_file": "Not a valid vault file: {err}",
+        "migrate.already_v2": "Vault is already in v2 format; nothing to migrate.",
+        "migrate.not_v1": "Unsupported vault version for migration: {ver}",
+        "migrate.preview": "Migration preview (nothing written yet):\n  Source: v1 (PBKDF2 + legacy non-standard GCM)\n  Target: v2 (Scrypt N=2^{n_log2}, r={r}, p={p} + AES-256-GCM)\n  Platforms: {platforms}, entries: {entries}\n  Target file: {path}\n  A 0600-permission ciphertext backup of the original file will be created next to it.",
+        "migrate.confirm": "Type 'yes' to perform the migration: ",
+        "migrate.cancelled": "Migration cancelled; original file was not modified.",
+        "migrate.success": "Migration succeeded and verified from disk.\n  Encrypted v1 backup: {backup}\n  Platforms: {platforms}, entries: {entries}\nNext, unlock normally to verify your entries:\n  {cmd}",
+        "migrate.failed": "Migration failed: {err}",
         "yes": "y",
     },
     "zh": {
@@ -182,6 +194,18 @@ STRINGS: dict[str, dict[str, str]] = {
         "err.json": "JSON 错误：{err}",
         "err.generic": "错误：{err}",
         "interrupt.warn": "确认要中断？再按一次 Ctrl+C 立即退出。",
+        "init.weak_warn": "警告：主密码长度不足 {n} 位，容易遭受离线爆破（硬下限仅为 {min} 位，你已选择允许）。",
+        "v1.migrate_required": "检测到该库为旧版 v1 格式，程序不会自动改写。\n请先手动执行迁移命令：\n  {cmd}",
+        "migrate.title": "密码库格式迁移：v1 -> v2（Scrypt + 标准 AES-256-GCM）",
+        "migrate.missing": "未找到密码库文件：{path}",
+        "migrate.bad_file": "不是有效的密码库文件：{err}",
+        "migrate.already_v2": "该库已经是 v2 格式，无需迁移。",
+        "migrate.not_v1": "不支持迁移的库版本：{ver}",
+        "migrate.preview": "迁移预览（尚未写入任何内容）：\n  源格式：v1（PBKDF2 + 旧版非标准 GCM）\n  目标格式：v2（Scrypt N=2^{n_log2}, r={r}, p={p} + 标准 AES-256-GCM）\n  平台数：{platforms}，条目数：{entries}\n  目标文件：{path}\n  迁移前会在同目录自动创建权限为 0600 的原密文备份。",
+        "migrate.confirm": "确认执行迁移？请输入 yes：",
+        "migrate.cancelled": "已取消迁移，原文件未被修改。",
+        "migrate.success": "迁移成功，并已从磁盘重新读取校验通过。\n  原 v1 密文备份位置：{backup}\n  平台数：{platforms}，条目数：{entries}\n下一步请正常解锁核对条目：\n  {cmd}",
+        "migrate.failed": "迁移失败：{err}",
         "yes": "y",
     },
 }
@@ -196,6 +220,22 @@ def t(key: str, lang: str = LANG_EN, **fmt: Any) -> str:
         except (KeyError, IndexError):
             return msg
     return msg
+
+
+def detect_startup_lang(cli_lang: str | None = None, environ: dict[str, str] | None = None) -> str:
+    """Determine pre-unlock UI language from CLI flag or locale environment."""
+    if cli_lang in SUPPORTED_LANGS:
+        return cli_lang
+    import os
+
+    env = os.environ if environ is None else environ
+    for var in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        val = (env.get(var) or "").lower()
+        if val.startswith("zh"):
+            return LANG_ZH
+        if val and val != "c" and not val.startswith("posix"):
+            return LANG_EN
+    return LANG_EN
 
 
 LABEL_STRINGS: dict[str, dict[str, str]] = {

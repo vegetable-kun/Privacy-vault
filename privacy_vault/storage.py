@@ -1,10 +1,10 @@
-"""Vault model, file serialization and persistence helpers."""
+"""Vault data model and v2 persistence (atomic write, 0600 permissions)."""
 from __future__ import annotations
 
+import hmac
 import json
 import os
 import secrets
-import struct
 import sys
 import tempfile
 import time
@@ -13,17 +13,39 @@ from pathlib import Path
 from typing import Any
 
 from .constants import (
-    AAD,
-    KDF_ID_PBKDF2_SHA256,
-    KDF_ITERATIONS,
+    KEY_LEN,
     MAGIC,
-    NONCE_LEN,
     SALT_LEN,
-    TAG_LEN,
+    SCRYPT_N_LOG2,
+    SCRYPT_P,
+    SCRYPT_R,
     VERSION,
 )
-from .crypto import _aes256_gcm_decrypt, _aes256_gcm_encrypt, derive_key
+from .crypto import (
+    decrypt_from_bytes,
+    derive_key_scrypt,
+    encrypt_to_bytes,
+    pack_header,
+    unpack_header,
+    validate_scrypt_params,
+)
 from .i18n import LANG_EN, SUPPORTED_LANGS, t
+
+
+class LegacyVaultError(Exception):
+    """Raised when normal v2 code encounters a legacy v1 vault file."""
+
+
+def peek_file_version(path: Path) -> int | None:
+    """Read only magic and version byte. Returns None if missing, -1 if bad magic."""
+    if not path.exists():
+        return None
+    with path.open("rb") as f:
+        head = f.read(5)
+    if len(head) < 5 or head[:4] != MAGIC:
+        raise ValueError("not a vault file (bad magic or truncated)")
+    return head[4]
+
 
 @dataclass
 class Vault:
@@ -32,8 +54,9 @@ class Vault:
     path: Path | None = None
     _key: bytes | None = field(default=None, repr=False)
     _salt: bytes | None = field(default=None, repr=False)
-
-    # ---- serialization -------------------------------------------------
+    _kdf_n_log2: int = SCRYPT_N_LOG2
+    _kdf_r: int = SCRYPT_R
+    _kdf_p: int = SCRYPT_P
 
     def to_json(self) -> bytes:
         out = {"lang": self.lang, **self.data}
@@ -41,78 +64,19 @@ class Vault:
 
     @classmethod
     def from_json(cls, blob: bytes) -> "Vault":
-        obj = json.loads(blob.decode("utf-8"))
+        try:
+            obj = json.loads(blob.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError("decrypted payload is not valid UTF-8 JSON") from exc
+        if not isinstance(obj, dict):
+            raise ValueError("decrypted payload must be a JSON object")
         lang = obj.pop("lang", LANG_EN)
         if lang not in SUPPORTED_LANGS:
             lang = LANG_EN
+        plats = obj.get("platforms", {})
+        if not isinstance(plats, dict):
+            raise ValueError("platforms field must be an object")
         return cls(data=obj, lang=lang)
-
-
-
-def _pack_header(salt: bytes, nonce: bytes) -> bytes:
-    return (
-        MAGIC
-        + struct.pack(">B", VERSION)
-        + struct.pack(">I", KDF_ITERATIONS)
-        + struct.pack(">B", KDF_ID_PBKDF2_SHA256)
-        + struct.pack(">B", len(salt))
-        + salt
-        + struct.pack(">B", len(nonce))
-        + nonce
-        + struct.pack(">H", len(AAD))
-        + AAD
-    )
-
-
-def _unpack_header(buf: bytes) -> tuple[bytes, bytes, int]:
-    if len(buf) < 4 + 1 + 4 + 1 + 1 + 1 + 1 + 2:
-        raise ValueError("file too small")
-    off = 0
-    magic = buf[off : off + 4]
-    off += 4
-    if magic != MAGIC:
-        raise ValueError("bad magic")
-    version = buf[off]
-    off += 1
-    if version != VERSION:
-        raise ValueError(f"unsupported version {version}")
-    iters = struct.unpack(">I", buf[off : off + 4])[0]
-    off += 4
-    kdf_id = buf[off]
-    off += 1
-    if kdf_id != KDF_ID_PBKDF2_SHA256:
-        raise ValueError("unsupported kdf")
-    salt_len = buf[off]
-    off += 1
-    salt = buf[off : off + salt_len]
-    off += salt_len
-    nonce_len = buf[off]
-    off += 1
-    nonce = buf[off : off + nonce_len]
-    off += nonce_len
-    aad_len = struct.unpack(">H", buf[off : off + 2])[0]
-    off += 2
-    aad = buf[off : off + aad_len]
-    off += aad_len
-    if aad != AAD:
-        raise ValueError("aad mismatch")
-    return salt, nonce, iters
-
-
-def encrypt_to_bytes(key: bytes, plaintext: bytes, salt: bytes | None = None) -> bytes:
-    salt = salt if salt is not None else secrets.token_bytes(SALT_LEN)
-    nonce = secrets.token_bytes(NONCE_LEN)
-    ct, tag = _aes256_gcm_encrypt(key, nonce, plaintext, AAD)
-    header = _pack_header(salt, nonce)
-    return header + ct + tag
-
-
-def decrypt_from_bytes(key: bytes, blob: bytes) -> bytes:
-    salt, nonce, _iters = _unpack_header(blob)
-    ct = blob[len(_pack_header(salt, nonce)) : -TAG_LEN]
-    tag = blob[-TAG_LEN:]
-    return _aes256_gcm_decrypt(key, nonce, ct, tag, AAD)
-
 
 
 def _ensure_0600(path: Path) -> None:
@@ -122,16 +86,32 @@ def _ensure_0600(path: Path) -> None:
         print(t("err.permission", err=exc), file=sys.stderr)
 
 
+def _fsync_dir(directory: Path) -> None:
+    try:
+        fd = os.open(str(directory), os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
 def atomic_write(path: Path, blob: bytes) -> None:
+    """Write ``blob`` atomically with 0600 permissions and fsync durability."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=path.name + ".", dir=str(path.parent))
     try:
+        os.fchmod(fd, 0o600)
         with os.fdopen(fd, "wb") as f:
             f.write(blob)
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp_name, path)
         _ensure_0600(path)
+        _fsync_dir(path.parent)
     except Exception:
         try:
             os.unlink(tmp_name)
@@ -140,41 +120,112 @@ def atomic_write(path: Path, blob: bytes) -> None:
         raise
 
 
-def load_vault(path: Path, password: str) -> Vault | None:
-    """Return Vault if password matches and data parses. Otherwise None (after constant-time-ish sleep)."""
+def derive_key_for_header(password: str, header_salt: bytes, n_log2: int, r: int, p: int) -> bytes:
+    """Derive a v2 Scrypt key from explicit header parameters."""
+    return derive_key_scrypt(password, header_salt, n=1 << n_log2, r=r, p=p)
+
+
+def create_vault(path: Path, password: str, lang: str = LANG_EN) -> Vault:
+    """Initialize, persist and return a brand-new v2 vault."""
+    salt = secrets.token_bytes(SALT_LEN)
+    key = derive_key_scrypt(password, salt, n=1 << SCRYPT_N_LOG2, r=SCRYPT_R, p=SCRYPT_P)
+    vault = Vault(
+        data={"platforms": {}},
+        lang=lang if lang in SUPPORTED_LANGS else LANG_EN,
+        path=path,
+        _key=key,
+        _salt=salt,
+        _kdf_n_log2=SCRYPT_N_LOG2,
+        _kdf_r=SCRYPT_R,
+        _kdf_p=SCRYPT_P,
+    )
+    save_vault(vault)
+    return vault
+
+
+def load_vault(path: Path, password: str, *, sleep_fn=time.sleep) -> Vault | None:
+    """Load and decrypt a v2 vault. Returns None on bad password or corrupt data.
+
+    Raises LegacyVaultError if the file is a legacy v1 vault (must be migrated
+    explicitly first). Malformed headers never escape as raw tracebacks here;
+    they are reported via ValueError so callers can print friendly messages.
+    """
     if not path.exists():
         return None
     blob = path.read_bytes()
-    salt, nonce, iters = _unpack_header(blob)
-    key = derive_key(password, salt, iters)
     try:
-        plaintext = decrypt_from_bytes(key, blob)
+        version = peek_file_version(path)
     except ValueError:
-        # Constant-ish work to discourage timing oracle.
-        time.sleep(_jitter())
+        sleep_fn(_jitter())
         return None
-    v_obj = Vault.from_json(plaintext)
+    if version == 1:
+        raise LegacyVaultError("vault uses legacy v1 format; run with --migrate first")
+    if version != VERSION:
+        sleep_fn(_jitter())
+        return None
+    try:
+        header = unpack_header(blob)
+        if len(blob) - header.size < 16:
+            raise ValueError("ciphertext too short")
+        key = derive_key_for_header(password, header.salt, header.n_log2, header.r, header.p)
+        plaintext = decrypt_from_bytes(key, blob)
+        v_obj = Vault.from_json(plaintext)
+    except ValueError:
+        sleep_fn(_jitter())
+        return None
+    v_obj.path = path
     v_obj._key = key
-    v_obj._salt = salt
+    v_obj._salt = header.salt
+    v_obj._kdf_n_log2 = header.n_log2
+    v_obj._kdf_r = header.r
+    v_obj._kdf_p = header.p
     return v_obj
 
 
 def save_vault(vault: Vault) -> None:
+    """Persist an unlocked vault as v2 ciphertext (fresh random nonce each write)."""
     if vault.path is None:
         raise RuntimeError("vault.path not set")
     key = vault._key
     salt = vault._salt
-    if key is None:
+    if key is None or len(key) != KEY_LEN:
         raise RuntimeError("vault not unlocked")
-    if salt is None:
+    if salt is None or len(salt) != SALT_LEN:
         raise RuntimeError("vault salt missing")
-    blob = encrypt_to_bytes(key, vault.to_json(), salt=salt)
+    validate_scrypt_params(1 << vault._kdf_n_log2, vault._kdf_r, vault._kdf_p)
+    # encode check to fail fast before I/O
+    pack_header(salt, b"\x00" * 12, n_log2=vault._kdf_n_log2, r=vault._kdf_r, p=vault._kdf_p)
+    blob = encrypt_to_bytes(
+        key,
+        vault.to_json(),
+        salt=salt,
+        n_log2=vault._kdf_n_log2,
+        r=vault._kdf_r,
+        p=vault._kdf_p,
+    )
     atomic_write(vault.path, blob)
+
+
+def verify_current_password(vault: Vault, password: str) -> bool:
+    """Verify an old master password using stored KDF parameters and salt."""
+    if vault._key is None or vault._salt is None:
+        return False
+    try:
+        derived = derive_key_for_header(
+            password, vault._salt, vault._kdf_n_log2, vault._kdf_r, vault._kdf_p
+        )
+    except ValueError:
+        return False
+    return hmac.compare_digest(derived, vault._key)
 
 
 def _jitter() -> float:
     return 1.5 + secrets.randbelow(1000) / 1000.0  # 1.5–2.5s
 
+
+# ---------------------------------------------------------------------------
+# Domain helpers (shared by commands and importers)
+# ---------------------------------------------------------------------------
 
 
 def _is_valid_platform(name: str) -> bool:
@@ -210,16 +261,5 @@ def _find_entry(entries: list[dict[str, Any]], selector: str) -> tuple[int, dict
     return None
 
 
-
 def _now_iso() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S%z")
-
-
-
-def _peek_salt(vault: Vault) -> bytes:
-    """Return the salt from the on-disk header. Used only for verifying old pwd during change."""
-    if vault.path is None or not vault.path.exists():
-        raise RuntimeError("vault path missing")
-    blob = vault.path.read_bytes()
-    salt, _, _ = _unpack_header(blob)
-    return salt

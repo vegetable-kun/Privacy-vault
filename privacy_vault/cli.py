@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import argparse
 import getpass
-import secrets
+import os
+import shlex
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -22,32 +24,41 @@ from .commands import (
     cmd_show_platform,
     cmd_update_entry,
 )
-from .constants import DEFAULT_VAULT_NAME, MIN_MASTER_LEN, SALT_LEN
-from .crypto import derive_key
-from .i18n import LANG_EN, STRINGS, t
+from .constants import (
+    DEFAULT_VAULT_NAME,
+    LEGACY_VERSION,
+    MAX_UNLOCK_ATTEMPTS,
+    MIN_MASTER_LEN,
+    SCRYPT_N_LOG2,
+    SCRYPT_P,
+    SCRYPT_R,
+    V1_REQUIRED_EXIT_CODE,
+    VAULT_PATH_ENV,
+    VERSION,
+)
+from .i18n import LANG_EN, SUPPORTED_LANGS, STRINGS, detect_startup_lang, t
 from .io import IO
-from .storage import Vault, load_vault, save_vault
+from .legacy_v1 import unpack_header_v1  # noqa: F401  (re-exported for diagnostics/tests)
+from .migration import MigrationError, migrate_v1_to_v2, read_v1_plaintext, summarize_vault
+from .storage import (
+    LegacyVaultError,
+    Vault,
+    _jitter,
+    create_vault,
+    load_vault,
+    peek_file_version,
+    save_vault,
+)
+
 
 @dataclass
 class Command:
-    """Registry entry for a single menu item.
+    """Registry entry for a single menu item."""
 
-    `label_key` is the i18n key for the menu row (e.g. 'menu.add').
-    `handler` is the cmd_* function to invoke.
-    `fmt` maps placeholder names -> callables taking `vault` to produce the
-    replacement text. Use this for menu rows whose template needs runtime data
-    (e.g. the current language token in '12) Language (current: {lang})').
-    `pre_arg` is an optional positional argument prepended to (io, vault) when
-    invoking the handler; used for `cmd_show_platform(io, vault, name)` and
-    `cmd_add_entry(io, vault, platform)` whose third arg is `None` to mean
-    'ask the user'.
-    """
     label_key: str
     handler: Callable[..., None]
     fmt: dict[str, Callable[[Vault], str]] = field(default_factory=dict)
     pre_arg: Callable[[], Any] | None = None
-
-
 
 
 COMMANDS: list[Command] = [
@@ -91,8 +102,6 @@ def _invoke(cmd: Command, io: IO, vault: Vault) -> None:
 
 def run_repl(vault: Vault) -> None:
     io = IO()
-    # Build a dispatch map: choice string -> Command. Index 0 is reserved for
-    # 'quit', indices 1..N map to COMMANDS in order.
     dispatch: dict[str, Command] = {str(i): cmd for i, cmd in enumerate(COMMANDS, 1)}
     interrupt_count = 0
     while True:
@@ -102,7 +111,7 @@ def run_repl(vault: Vault) -> None:
         if choice in ("", "0", "q", "quit"):
             _save_and_quit(io, vault)
             return
-        if choice == "\x03":  # Ctrl+C surfaced via raw mode
+        if choice == "\x03":
             interrupt_count += 1
             if interrupt_count == 1:
                 io.println(t("interrupt.warn", lang=vault.lang))
@@ -138,55 +147,171 @@ def _save_and_quit(io: IO, vault: Vault) -> None:
     sys.exit(0)
 
 
-
 def _default_vault_path() -> Path:
+    env_path = (os.environ.get(VAULT_PATH_ENV) or "").strip()
+    if env_path:
+        return Path(env_path).expanduser()
     return Path.home() / DEFAULT_VAULT_NAME
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=t("title"))
-    parser.add_argument("--vault", help="path to vault file")
-    parser.add_argument("--init", action="store_true", help="initialize a new vault if missing")
-    args = parser.parse_args(argv)
+def _entry_script_path() -> str:
+    return str(Path(__file__).resolve().parent.parent / "vault.py")
 
-    path = Path(args.vault).expanduser() if args.vault else _default_vault_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
+
+def _cli_command_for(path: Path, extra: str = "") -> str:
+    base = f"{shlex.quote(sys.executable)} {shlex.quote(_entry_script_path())} --vault {shlex.quote(str(path))}"
+    return f"{base} {extra}".strip()
+
+
+def _prompt_new_password(lang: str, password_reader: Callable[..., str]) -> str:
+    while True:
+        pwd = password_reader(t("init.master_prompt", lang=lang, n=MIN_MASTER_LEN))
+        if len(pwd) < MIN_MASTER_LEN:
+            print(t("init.short", lang=lang, n=MIN_MASTER_LEN))
+            continue
+        pwd2 = password_reader(t("init.master_confirm", lang=lang))
+        if pwd != pwd2:
+            print(t("init.mismatch", lang=lang))
+            continue
+        return pwd
+
+
+def _run_migrate_cli(
+    path: Path,
+    lang: str,
+    *,
+    password_reader: Callable[[str], str] | None = None,
+    input_fn: Callable[[str], str] | None = None,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> int:
+    reader = password_reader or getpass.getpass
+    in_fn = input_fn or input
 
     if not path.exists():
-        ans = input(t("init.create", path=str(path))).strip().lower()
-        if ans != "y":
-            print(t("err.generic", err="aborted"))
-            return 1
-        password = _prompt_new_password()
-        salt = secrets.token_bytes(SALT_LEN)
-        key = derive_key(password, salt, KDF_ITERATIONS)
-        vault = Vault(data={"platforms": {}}, lang=LANG_EN, path=path, _key=key, _salt=salt)
-        save_vault(vault)
-        print(t("init.created"))
-        return 0
-
-    password = getpass.getpass(t("unlock.prompt"))
-    vault = load_vault(path, password)
-    if vault is None:
-        print(t("unlock.fail"))
+        print(t("migrate.missing", lang=lang, path=str(path)))
+        return 1
+    try:
+        ver = peek_file_version(path)
+    except ValueError as exc:
+        print(t("migrate.bad_file", lang=lang, err=exc))
         return 2
-    vault.path = path
-    salt, _nonce, _iters = _unpack_header(path.read_bytes())
-    vault._key = derive_key(password, salt, _iters)
-    vault._salt = salt
+    if ver == VERSION:
+        print(t("migrate.already_v2", lang=lang))
+        return 0
+    if ver != LEGACY_VERSION:
+        print(t("migrate.not_v1", lang=lang, ver=ver))
+        return 2
 
-    run_repl(vault)
+    print(t("migrate.title", lang=lang))
+    pt: bytes | None = None
+    pwd = ""
+    for attempt in range(MAX_UNLOCK_ATTEMPTS):
+        pwd = reader(t("unlock.prompt", lang=lang))
+        try:
+            pt = read_v1_plaintext(path, pwd)
+            break
+        except ValueError:
+            if attempt + 1 < MAX_UNLOCK_ATTEMPTS:
+                print(t("unlock.fail", lang=lang))
+                sleep_fn(_jitter())
+            else:
+                print(t("unlock.fail", lang=lang))
+                return 2
+    if pt is None:
+        return 2
+
+    v_obj = Vault.from_json(pt)
+    p_cnt, e_cnt = summarize_vault(v_obj)
+    print(
+        t(
+            "migrate.preview",
+            lang=lang,
+            n_log2=SCRYPT_N_LOG2,
+            r=SCRYPT_R,
+            p=SCRYPT_P,
+            platforms=p_cnt,
+            entries=e_cnt,
+            path=str(path),
+        )
+    )
+    try:
+        confirm = in_fn(t("migrate.confirm", lang=lang)).strip()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        confirm = ""
+    if confirm != "yes":
+        print(t("migrate.cancelled", lang=lang))
+        return 1
+
+    try:
+        result = migrate_v1_to_v2(path, pwd, expected_plaintext=pt, sleep_fn=sleep_fn)
+    except (MigrationError, OSError, ValueError) as exc:
+        print(t("migrate.failed", lang=lang, err=exc), file=sys.stderr)
+        return 4
+
+    print(
+        t(
+            "migrate.success",
+            lang=lang,
+            backup=str(result.backup_path),
+            platforms=result.platforms,
+            entries=result.entries,
+            cmd=_cli_command_for(path),
+        )
+    )
     return 0
 
 
-def _prompt_new_password() -> str:
-    while True:
-        pwd = getpass.getpass(t("init.master_prompt", n=MIN_MASTER_LEN))
-        if len(pwd) < MIN_MASTER_LEN:
-            print(t("init.short", n=MIN_MASTER_LEN))
-            continue
-        pwd2 = getpass.getpass(t("init.master_confirm"))
-        if pwd != pwd2:
-            print(t("init.mismatch"))
-            continue
-        return pwd
+def main(argv: list[str] | None = None) -> int:
+    pre_lang = detect_startup_lang()
+    parser = argparse.ArgumentParser(
+        description=t("title", lang=pre_lang),
+        epilog="Default vault path: ~/.vault (override with --vault or VAULT_PATH).",
+    )
+    parser.add_argument("--vault", help="path to vault file")
+    parser.add_argument("--migrate", action="store_true", help="explicitly migrate a v1 vault to v2")
+    parser.add_argument("--lang", choices=list(SUPPORTED_LANGS), default=None, help="startup language")
+    parser.add_argument("--init", action="store_true", help=argparse.SUPPRESS)  # removed in next commit
+    args = parser.parse_args(argv)
+
+    lang = detect_startup_lang(args.lang)
+    path = Path(args.vault).expanduser() if args.vault else _default_vault_path()
+
+    if args.migrate:
+        return _run_migrate_cli(path, lang)
+
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        ans = input(t("init.create", lang=lang, path=str(path))).strip().lower()
+        if ans != t("yes", lang=lang) and ans != "y":
+            print(t("err.generic", lang=lang, err="aborted"))
+            return 1
+        password = _prompt_new_password(lang, getpass.getpass)
+        vault = create_vault(path, password, lang=lang)
+        print(t("init.created", lang=lang))
+        return 0
+
+    try:
+        ver = peek_file_version(path)
+    except ValueError as exc:
+        print(t("migrate.bad_file", lang=lang, err=exc))
+        return 2
+    if ver == LEGACY_VERSION:
+        print(t("v1.migrate_required", lang=lang, cmd=_cli_command_for(path, "--migrate")))
+        return V1_REQUIRED_EXIT_CODE
+
+    vault: Vault | None = None
+    for attempt in range(MAX_UNLOCK_ATTEMPTS):
+        password = getpass.getpass(t("unlock.prompt", lang=lang))
+        try:
+            vault = load_vault(path, password)
+        except (LegacyVaultError, ValueError):
+            vault = None
+        if vault is not None:
+            break
+        print(t("unlock.fail", lang=lang))
+    if vault is None:
+        return 2
+
+    run_repl(vault)
+    return 0

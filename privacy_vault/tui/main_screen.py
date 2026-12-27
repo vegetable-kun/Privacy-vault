@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from rich.text import Text
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.screen import Screen
@@ -11,7 +12,7 @@ from textual.widgets import Button, DataTable, Input, ListItem, ListView, Static
 from .. import service
 from ..i18n import t
 from .keymaps import KEYMAP_VIM, footer_hints, mode_badge
-from .widgets import DetailPanelView, PlatformItem, ellipsize
+from .widgets import DetailPanelView, PlatformItem, PlainLabel, PlainStatic, ellipsize
 
 _PANE_PLATFORM = "platform-list"
 _PANE_TABLE = "entries-table"
@@ -40,13 +41,15 @@ class MainScreen(Screen):
         app = self.app
         lang = app.vault.lang  # type: ignore[attr-defined]
         with Horizontal(id="topbar"):
-            yield Static("", id="top-summary")
+            yield PlainStatic("", id="top-summary")
+            yield Button(t("tui.cmd.import", lang=lang), id="btn-top-import", compact=True, flat=True, classes="top-optional")
+            yield Button(t("tui.cmd.export", lang=lang), id="btn-top-export", compact=True, flat=True, classes="top-optional")
             yield Button(t("tui.btn.lang", lang=lang), id="btn-top-lang", compact=True, flat=True, classes="top-optional")
             yield Button(t("tui.btn.keymap", lang=lang), id="btn-top-keymap", compact=True)
             yield Button("?", id="btn-top-help", compact=True, flat=True)
         with Horizontal(id="workbench"):
             with Vertical(id="left-pane"):
-                yield Static(t("tui.left.title", lang=lang), classes="pane-title", id="left-title")
+                yield PlainStatic(t("tui.left.title", lang=lang), classes="pane-title", id="left-title")
                 yield ListView(id=_PANE_PLATFORM)
             with Vertical(id="mid-pane"):
                 with Horizontal(id="search-bar"):
@@ -58,10 +61,10 @@ class MainScreen(Screen):
                     cursor_type="row",
                     zebra_stripes=True,
                 )
-                yield Static("", id="mid-status")
+                yield PlainStatic("", id="mid-status")
             yield DetailPanelView(id="detail-pane")
-        yield Static("", id="statusbar", classes="info")
-        yield Static("", id="hintbar")
+        yield PlainStatic("", id="statusbar", classes="info")
+        yield PlainStatic("", id="hintbar")
 
     def on_mount(self) -> None:
         self.update_responsive(force=True)
@@ -116,6 +119,8 @@ class MainScreen(Screen):
             t("tui.top.summary", lang=lang, path=path_str, p=p_cnt, e=e_cnt)
         )
         self.query_one("#btn-top-lang", Button).label = f"{t('tui.btn.lang', lang=lang)}: {lang.upper()}"
+        self.query_one("#btn-top-import", Button).label = f"{t('tui.sc.import', lang=lang)}(F5)"
+        self.query_one("#btn-top-export", Button).label = f"{t('tui.sc.export', lang=lang)}(F6)"
         self.query_one("#btn-top-keymap", Button).label = f"{t('tui.btn.keymap', lang=lang)}: {mode_badge(app.keymap_mode, lang)}"  # type: ignore[attr-defined]
         self.query_one("#left-title", Static).update(t("tui.left.title", lang=lang))
         self.query_one("#search-input", Input).placeholder = t("tui.search.placeholder", lang=lang)
@@ -246,7 +251,7 @@ class MainScreen(Screen):
                 ellipsize(str(e.get("url", "") or ""), 22),
                 ellipsize(", ".join(str(x) for x in (e.get("tags") or [])), 14),
             ])
-            table.add_row(*cells)
+            table.add_row(*(Text(c) for c in cells))
 
         target_row = 0
         if prev_id and prev_id in self._row_ids:
@@ -350,6 +355,12 @@ class MainScreen(Screen):
         elif bid == "btn-top-lang":
             event.stop()
             self.app.toggle_language()  # type: ignore[attr-defined]
+        elif bid == "btn-top-import":
+            event.stop()
+            self.open_import_wizard()
+        elif bid == "btn-top-export":
+            event.stop()
+            self.open_export_dialog()
         elif bid == "btn-top-keymap":
             event.stop()
             self.app.toggle_keymap()  # type: ignore[attr-defined]
@@ -577,6 +588,22 @@ class MainScreen(Screen):
     def open_change_master(self) -> None:
         from .forms import ChangeMasterModal
         self.app.show_modal(ChangeMasterModal(), callback=lambda _r: self.refresh_all())  # type: ignore[attr-defined]
+
+    def open_import_wizard(self) -> None:
+        from .io_wizard import ImportWizardModal
+        lang = self.app.vault.lang  # type: ignore[attr-defined]
+
+        def _done(res: Any) -> None:
+            if isinstance(res, tuple) and len(res) == 2:
+                added, updated = res
+                self.refresh_all()
+                self.app.set_status(t("tui.imp.done", lang=lang, a=added, u=updated), "success")  # type: ignore[attr-defined]
+
+        self.app.show_modal(ImportWizardModal(), callback=_done)  # type: ignore[attr-defined]
+
+    def open_export_dialog(self) -> None:
+        from .io_wizard import ExportWizardModal
+        self.app.show_modal(ExportWizardModal(), callback=lambda _r: self.refresh_chrome())  # type: ignore[attr-defined]
 
     def _clear_pending_seq(self) -> None:
         self._pending_seq = ""

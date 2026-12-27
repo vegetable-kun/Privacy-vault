@@ -23,7 +23,7 @@ from .keymaps import (
 from .main_screen import MainScreen
 from .theme import TUI_CSS
 
-UI_PHASE = 3
+UI_PHASE = 4
 
 
 class VaultApp(App):
@@ -37,6 +37,8 @@ class VaultApp(App):
         Binding("ctrl+p", "ctrl_p_palette", priority=True, show=False),
         Binding("f4", "f4_master", priority=True, show=False),
         Binding("f9", "f9_lock", priority=True, show=False),
+        Binding("f5", "f5_import", priority=True, show=False),
+        Binding("f6", "f6_export", priority=True, show=False),
     ]
 
     def __init__(
@@ -138,6 +140,14 @@ class VaultApp(App):
 
     def action_f9_lock(self) -> None:
         self.lock_vault()
+
+    def action_f5_import(self) -> None:
+        if self.is_main_active and self.main_screen is not None:
+            self.main_screen.open_import_wizard()
+
+    def action_f6_export(self) -> None:
+        if self.is_main_active and self.main_screen is not None:
+            self.main_screen.open_export_dialog()
 
     def lock_vault(self) -> None:
         if self.locked or not self.is_main_active:
@@ -377,7 +387,10 @@ class VaultApp(App):
                 "lock": self.lock_vault,
             })
         if self.ui_phase >= 4:
-            mapping.update(self._phase4_palette_mapping(ms))  # type: ignore[attr-defined]
+            mapping.update({
+                "import": ms.open_import_wizard,
+                "export": ms.open_export_dialog,
+            })
         fn = mapping.get(cmd_id)
         if fn is not None:
             self.call_after_refresh(fn)

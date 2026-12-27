@@ -11,7 +11,7 @@ from textual.widgets import Button, Input, Label, ListItem, ListView, Static
 from .. import service
 from ..i18n import t
 from .keymaps import help_lines, mode_badge
-from .widgets import DetailItem, DetailPanelView, PlatformItem
+from .widgets import DetailItem, DetailPanelView, PlatformItem, PlainLabel, PlainStatic
 
 
 class BaseModal(ModalScreen):
@@ -28,7 +28,7 @@ class BaseModal(ModalScreen):
 
 
 def _modal_title(text: str) -> Static:
-    return Static(text, classes="modal-title")
+    return PlainStatic(text, classes="modal-title")
 
 
 def _button_row(*buttons: Button) -> Horizontal:
@@ -60,7 +60,7 @@ class ConfirmModal(BaseModal):
         xl = self._cancel_label or t("tui.btn.cancel", lang=lang)
         with Vertical(classes="modal-box"):
             yield _modal_title(self._title)
-            yield Static(self._body, classes="modal-body")
+            yield PlainStatic(self._body, classes="modal-body")
             yield _button_row(
                 Button(xl, id="btn-cancel", compact=True),
                 Button(cl, id="btn-confirm", variant="error" if self._danger else "primary", compact=True),
@@ -246,8 +246,8 @@ class HelpModal(BaseModal):
         with Vertical(classes="modal-box modal-wide"):
             yield _modal_title(t("tui.help.title", lang=lang, mode=mode_badge(self.app.keymap_mode, lang)))  # type: ignore[attr-defined]
             with VerticalScroll(id="help-scroll"):
-                yield Static("", id="help-text", classes="modal-body")
-            yield Static(t("tui.help.safety_note", lang=lang), classes="modal-warn")
+                yield PlainStatic("", id="help-text", classes="modal-body")
+            yield PlainStatic(t("tui.help.safety_note", lang=lang), classes="modal-warn")
             yield _button_row(
                 Button(t("tui.help.btn_lang", lang=lang), id="btn-help-lang", compact=True),
                 Button(t("tui.help.btn_km", lang=lang), id="btn-help-km", compact=True),
@@ -292,7 +292,7 @@ class ExternalConflictModal(BaseModal):
         lang = self.app.vault.lang  # type: ignore[attr-defined]
         with Vertical(classes="modal-box modal-wide"):
             yield _modal_title(t("tui.conflict.title", lang=lang))
-            yield Static(t("tui.conflict.body", lang=lang), classes="modal-body")
+            yield PlainStatic(t("tui.conflict.body", lang=lang), classes="modal-body")
             yield _button_row(
                 Button(t("tui.conflict.cancel", lang=lang), id="btn-conflict-cancel", compact=True),
                 Button(t("tui.conflict.overwrite", lang=lang), id="btn-conflict-overwrite", variant="error", compact=True),
@@ -335,12 +335,12 @@ class CommandPaletteModal(BaseModal):
         for cid, title, keywords in self.app.get_palette_commands():  # type: ignore[attr-defined]
             self._all.append((cid, title, f"{title} {keywords} {cid}".lower()))
         self._visible = list(self._all)
-        items = [_PaletteItem(Label(title)) for _, title, _ in self._visible]
+        items = [_PaletteItem(PlainLabel(title)) for _, title, _ in self._visible]
         with Vertical(classes="modal-box modal-wide"):
             yield _modal_title(t("tui.palette.title", lang=lang))
             yield Input(placeholder=t("tui.palette.placeholder", lang=lang), id="palette-input")
             yield ListView(*items, id="palette-list")
-            yield Static(t("tui.palette.hint", lang=lang), classes="modal-warn")
+            yield PlainStatic(t("tui.palette.hint", lang=lang), classes="modal-warn")
 
     def on_mount(self) -> None:
         lv = self.query_one("#palette-list", ListView)
@@ -358,7 +358,7 @@ class CommandPaletteModal(BaseModal):
         q = (event.value or "").strip().lower()
         self._visible = [row for row in self._all if not q or q in row[2]]
         lv = self.query_one("#palette-list", ListView)
-        items = [_PaletteItem(Label(title)) for _, title, _ in self._visible]
+        items = [_PaletteItem(PlainLabel(title)) for _, title, _ in self._visible]
         lv.clear()
         if items:
             lv.extend(items)

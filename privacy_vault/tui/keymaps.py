@@ -89,7 +89,7 @@ SHORTCUTS: tuple[ShortcutInfo, ...] = (
 )
 
 _FOOTER_ACTIONS = (
-    "focus", "search", "reveal", "copy_pwd", "add", "edit", "delete", "keymap", "help",
+    "focus", "search", "reveal", "copy_pwd", "add", "edit", "import", "export", "keymap", "help",
 )
 
 

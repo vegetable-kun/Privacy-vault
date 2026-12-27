@@ -12,6 +12,22 @@ from ..i18n import _label, t
 MASK_TEXT = "••••••••"  # Fixed length: never leaks password length via mask width
 
 
+class PlainStatic(Static):
+    """Static that NEVER parses Rich/Textual markup (safe for passwords, paths, '[Tab]' hints)."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        kwargs.setdefault("markup", False)
+        super().__init__(*args, **kwargs)
+
+
+class PlainLabel(Label):
+    """Label that NEVER parses markup (safe for user titles/usernames/field keys)."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        kwargs.setdefault("markup", False)
+        super().__init__(*args, **kwargs)
+
+
 def ellipsize(text: str, max_len: int) -> str:
     s = (text or "").replace("\n", " ").replace("\r", " ")
     if len(s) <= max_len:
@@ -26,7 +42,7 @@ class PlatformItem(ListItem):
 
     def __init__(self, platform_name: str | None, label_text: str) -> None:
         self.platform_name = platform_name
-        super().__init__(Label(label_text))
+        super().__init__(PlainLabel(label_text))
 
 
 class DetailItem(ListItem):
@@ -37,7 +53,7 @@ class DetailItem(ListItem):
         self.field_label = field_label
         self.value = value
         self.secret = secret
-        self._lbl = Label("")
+        self._lbl = Label("", markup=False)
         self.text_str = ""
         super().__init__(self._lbl)
 

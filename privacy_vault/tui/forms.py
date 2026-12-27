@@ -16,7 +16,7 @@ from ..constants import MIN_MASTER_LEN
 from ..i18n import t
 from ..passwords import GEN_DEFAULT_LEN, GEN_MAX_LEN, GEN_MIN_LEN, generate_password
 from .modals import BaseModal, ConfirmModal, ExternalConflictModal
-from .widgets import PlatformItem
+from .widgets import PlatformItem, PlainLabel, PlainStatic
 
 _FORM_ID_COUNTER = 0
 
@@ -31,17 +31,17 @@ class GeneratorModal(BaseModal):
     def compose(self) -> ComposeResult:
         lang = self.app.vault.lang  # type: ignore[attr-defined]
         with Vertical(classes="modal-box modal-wide"):
-            yield Static(t("tui.gen.title", lang=lang), classes="modal-title")
+            yield PlainStatic(t("tui.gen.title", lang=lang), classes="modal-title")
             with Horizontal(classes="form-row"):
-                yield Label(t("tui.gen.len_label", lang=lang), classes="form-label")
+                yield PlainLabel(t("tui.gen.len_label", lang=lang), classes="form-label")
                 yield Input(value=str(GEN_DEFAULT_LEN), type="integer", id="gen-len")
             with RadioSet(id="gen-modes"):
                 yield RadioButton(t("tui.gen.mode1", lang=lang), id="gen-mode-1", value=True)
                 yield RadioButton(t("tui.gen.mode2", lang=lang), id="gen-mode-2")
                 yield RadioButton(t("tui.gen.mode3", lang=lang), id="gen-mode-3")
-            yield Static(t("tui.gen.candidate_label", lang=lang), classes="label-line")
-            yield Static("", id="gen-candidate", classes="modal-body")
-            yield Static(t("tui.gen.hint", lang=lang), classes="modal-warn")
+            yield PlainStatic(t("tui.gen.candidate_label", lang=lang), classes="label-line")
+            yield PlainStatic("", id="gen-candidate", classes="modal-body")
+            yield PlainStatic(t("tui.gen.hint", lang=lang), classes="modal-warn")
             yield Horizontal(
                 Button(t("tui.gen.cancel", lang=lang), id="btn-gen-cancel", compact=True),
                 Button(t("tui.gen.again", lang=lang), id="btn-gen-again", compact=True),
@@ -151,38 +151,38 @@ class EntryFormModal(BaseModal):
         lang = self.app.vault.lang  # type: ignore[attr-defined]
         title_text = t("tui.form.edit_title", lang=lang) if self._is_edit else t("tui.form.add_title", lang=lang)
         with Vertical(classes="modal-box modal-wide form-box"):
-            yield Static(title_text, classes="modal-title")
+            yield PlainStatic(title_text, classes="modal-title")
             with VerticalScroll(classes="form-scroll"):
                 with Horizontal(classes="form-row"):
-                    yield Label(t("tui.form.platform", lang=lang), classes="form-label")
+                    yield PlainLabel(t("tui.form.platform", lang=lang), classes="form-label")
                     yield Input(value=self._init_platform, id="form-platform")
                 with Horizontal(classes="form-row"):
-                    yield Label(t("tui.form.username", lang=lang), classes="form-label")
+                    yield PlainLabel(t("tui.form.username", lang=lang), classes="form-label")
                     yield Input(value=self._init_username, id="form-username")
                 with Horizontal(classes="form-row"):
-                    yield Label(t("tui.form.password", lang=lang), classes="form-label")
+                    yield PlainLabel(t("tui.form.password", lang=lang), classes="form-label")
                     yield Input(value=self._init_password, password=True, id="form-password")
                     yield Button("F3", id="btn-form-pwd-vis", compact=True)
                     yield Button("F2 " + t("tui.sc.gen", lang=lang), id="btn-form-gen", compact=True)
                 with Horizontal(classes="form-row"):
-                    yield Label(t("tui.form.title", lang=lang), classes="form-label")
+                    yield PlainLabel(t("tui.form.title", lang=lang), classes="form-label")
                     yield Input(value=self._init_title, id="form-title")
                 with Horizontal(classes="form-row"):
-                    yield Label(t("tui.form.url", lang=lang), classes="form-label")
+                    yield PlainLabel(t("tui.form.url", lang=lang), classes="form-label")
                     yield Input(value=self._init_url, id="form-url")
                 with Horizontal(classes="form-row"):
-                    yield Label(t("tui.form.tags", lang=lang), classes="form-label")
+                    yield PlainLabel(t("tui.form.tags", lang=lang), classes="form-label")
                     yield Input(value=self._init_tags, id="form-tags")
                 with Horizontal(classes="form-row"):
-                    yield Label(t("tui.form.notes", lang=lang), classes="form-label")
+                    yield PlainLabel(t("tui.form.notes", lang=lang), classes="form-label")
                     yield Input(value=self._init_notes, id="form-notes")
 
                 with Horizontal(classes="button-row fields-head"):
-                    yield Label(t("tui.form.fields_label", lang=lang), classes="form-label")
+                    yield PlainLabel(t("tui.form.fields_label", lang=lang), classes="form-label")
                     yield Button(t("tui.form.add_field", lang=lang), id="btn-field-add", compact=True)
                 yield Vertical(id="fields-container")
-                yield Static(t("tui.form.hint", lang=lang), classes="modal-warn")
-            yield Static("", id="form-error", classes="modal-error")
+                yield PlainStatic(t("tui.form.hint", lang=lang), classes="modal-warn")
+            yield PlainStatic("", id="form-error", classes="modal-error")
             yield Horizontal(
                 Button(t("tui.btn.cancel", lang=lang), id="btn-form-cancel", compact=True),
                 Button(t("tui.form.save", lang=lang), id="btn-form-save", variant="primary", compact=True),
@@ -327,22 +327,22 @@ class ChangeMasterModal(BaseModal):
     def compose(self) -> ComposeResult:
         lang = self.app.vault.lang  # type: ignore[attr-defined]
         with Vertical(classes="modal-box modal-wide"):
-            yield Static(t("tui.mp.title", lang=lang), classes="modal-title")
+            yield PlainStatic(t("tui.mp.title", lang=lang), classes="modal-title")
             with Horizontal(classes="form-row"):
-                yield Label(t("tui.mp.old", lang=lang), classes="form-label")
+                yield PlainLabel(t("tui.mp.old", lang=lang), classes="form-label")
                 yield Input(password=True, id="mp-old")
             with Horizontal(classes="form-row"):
-                yield Label(t("tui.mp.new", lang=lang), classes="form-label")
+                yield PlainLabel(t("tui.mp.new", lang=lang), classes="form-label")
                 yield Input(password=True, id="mp-new")
             with Horizontal(classes="form-row"):
-                yield Label(t("tui.mp.confirm", lang=lang), classes="form-label")
+                yield PlainLabel(t("tui.mp.confirm", lang=lang), classes="form-label")
                 yield Input(password=True, id="mp-confirm")
             with Horizontal(classes="tools-row"):
                 yield Button(t("tui.mp.toggle_vis", lang=lang), id="btn-mp-vis", compact=True)
                 yield Button("F2 " + t("tui.sc.gen", lang=lang), id="btn-mp-gen", compact=True)
-            yield Static(t("tui.mp.hint", lang=lang, n=MIN_MASTER_LEN), classes="modal-warn")
-            yield Static("", id="mp-status")
-            yield Static("", id="mp-error", classes="modal-error")
+            yield PlainStatic(t("tui.mp.hint", lang=lang, n=MIN_MASTER_LEN), classes="modal-warn")
+            yield PlainStatic("", id="mp-status")
+            yield PlainStatic("", id="mp-error", classes="modal-error")
             yield Horizontal(
                 Button(t("tui.btn.cancel", lang=lang), id="btn-mp-cancel", compact=True),
                 Button(t("tui.mp.submit", lang=lang), id="btn-mp-ok", variant="primary", compact=True),
@@ -485,12 +485,12 @@ class PlatformManageModal(BaseModal):
     def compose(self) -> ComposeResult:
         lang = self.app.vault.lang  # type: ignore[attr-defined]
         with Vertical(classes="modal-box modal-wide"):
-            yield Static(t("tui.pm.title", lang=lang), classes="modal-title")
+            yield PlainStatic(t("tui.pm.title", lang=lang), classes="modal-title")
             yield ListView(id="pm-list")
             with Horizontal(classes="form-row"):
-                yield Label(t("tui.pm.new_name", lang=lang), classes="form-label")
+                yield PlainLabel(t("tui.pm.new_name", lang=lang), classes="form-label")
                 yield Input(id="pm-rename-input")
-            yield Static("", id="pm-error", classes="modal-error")
+            yield PlainStatic("", id="pm-error", classes="modal-error")
             yield Horizontal(
                 Button(t("tui.pm.rename", lang=lang), id="btn-pm-rename", variant="primary", compact=True),
                 Button(t("tui.pm.delete", lang=lang), id="btn-pm-delete", variant="error", compact=True),

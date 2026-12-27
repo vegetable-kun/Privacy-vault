@@ -367,8 +367,10 @@ Checkbox {
     margin-bottom: 1;
 }
 #preview-table {
-    height: 10;
-    margin-bottom: 1;
+    height: 1fr;
+    min-height: 4;
+    margin-bottom: 0;
+    border: round $primary-darken-2;
 }
 .modal-detail-panel {
     height: 20;
@@ -418,5 +420,39 @@ ModalScreen #btn-form-gen {
     height: 3;
     border: none;
     margin-left: 1;
+}
+.radio-inline {
+    layout: horizontal;
+    height: 1;
+    width: 1fr;
+    margin-bottom: 1;
+    align: left middle;
+}
+.radio-inline RadioButton {
+    height: 1;
+    width: auto;
+    border: none;
+    background: $surface;
+    padding: 0 1 0 0;
+    margin: 0 2 0 0;
+}
+ModalScreen #btn-imp-parse {
+    width: 14;
+    min-width: 12;
+    height: 3;
+    border: none;
+    margin-left: 1;
+}
+#exp-ack {
+    height: 1;
+    margin-bottom: 1;
+    border: none;
+    background: $surface;
+}
+.label-line {
+    height: 1;
+    margin-bottom: 0;
+    color: $text-muted;
+    text-overflow: ellipsis;
 }
 """

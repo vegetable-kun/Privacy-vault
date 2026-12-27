@@ -13,6 +13,7 @@ from textual.widgets import Button, Input, Static
 from .. import service
 from ..constants import MAX_UNLOCK_ATTEMPTS
 from ..i18n import t
+from .widgets import PlainLabel, PlainStatic
 
 
 class LockScreen(Screen):
@@ -29,10 +30,10 @@ class LockScreen(Screen):
     def compose(self) -> ComposeResult:
         lang = self.app.vault.lang  # type: ignore[attr-defined]
         with Vertical(classes="lock-box"):
-            yield Static(t("tui.lock.title", lang=lang), classes="modal-title")
-            yield Static(t("tui.lock.subtitle", lang=lang), classes="modal-body")
+            yield PlainStatic(t("tui.lock.title", lang=lang), classes="modal-title")
+            yield PlainStatic(t("tui.lock.subtitle", lang=lang), classes="modal-body")
             yield Input(placeholder=t("tui.lock.input_ph", lang=lang), password=True, id="lock-input")
-            yield Static("", id="lock-error", classes="modal-error")
+            yield PlainStatic("", id="lock-error", classes="modal-error")
             yield Button(t("tui.lock.unlock_btn", lang=lang), id="btn-lock-unlock", variant="primary")
 
     def on_mount(self) -> None:

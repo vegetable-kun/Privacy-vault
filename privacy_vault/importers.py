@@ -320,17 +320,12 @@ def _detect_browser_csv(src: Path) -> BrowserFormat | None:
     return BrowserFormat(name="firefox", url_col="url", user_col="username", pwd_col="password")
 
 
-def _import_browser_csv(io: "IO", vault: Vault, src: Path, dry: bool = False) -> None:
-    try:
-        fmt = _detect_browser_csv(src)
-    except OSError as exc:
-        io.println(t("io.import_parse_fail", lang=vault.lang, err=exc))
-        return
-    if fmt is None:
-        io.println(t("browser.unknown", lang=vault.lang))
-        io.println(t("browser.hint", lang=vault.lang))
-        return
-    io.println(t("browser.detect", lang=vault.lang, name=fmt.name))
+class UnknownBrowserCsvError(ValueError):
+    """Raised when a CSV file does not match known Firefox/Chrome/Edge headers."""
+
+
+def _load_browser_csv_rows(src: Path, fmt: BrowserFormat) -> tuple[list[tuple[str, dict[str, Any]]], int]:
+    """Pure parse of a browser CSV into staged rows (never touches vault state)."""
     staged: list[tuple[str, dict[str, Any]]] = []
     skipped = 0
     with src.open("r", newline="", encoding="utf-8") as f:
@@ -355,6 +350,25 @@ def _import_browser_csv(io: "IO", vault: Vault, src: Path, dry: bool = False) ->
                 "notes": f"imported from {fmt.name}",
                 "fields": {},
             }))
+    return staged, skipped
+
+
+def _import_browser_csv(io: "IO", vault: Vault, src: Path, dry: bool = False) -> None:
+    try:
+        fmt = _detect_browser_csv(src)
+    except OSError as exc:
+        io.println(t("io.import_parse_fail", lang=vault.lang, err=exc))
+        return
+    if fmt is None:
+        io.println(t("browser.unknown", lang=vault.lang))
+        io.println(t("browser.hint", lang=vault.lang))
+        return
+    io.println(t("browser.detect", lang=vault.lang, name=fmt.name))
+    try:
+        staged, skipped = _load_browser_csv_rows(src, fmt)
+    except (OSError, ValueError) as exc:
+        io.println(t("io.import_parse_fail", lang=vault.lang, err=exc))
+        return
     run_staged_import(io, vault, staged, skipped, dry=dry)
 
 

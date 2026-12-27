@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from . import clipboard
+from . import service as _service
 from .constants import CLIPBOARD_CLEAR_SECONDS, MIN_MASTER_LEN, RECOMMENDED_MASTER_LEN, SALT_LEN
 from .crypto import derive_key_scrypt
 from .i18n import LANG_EN, LANG_ZH, _label, t
@@ -364,9 +365,7 @@ def cmd_delete_entry(io: "IO", vault: Vault) -> None:
     if confirm != "yes":
         io.println("-")
         return
-    entries.pop(idx)
-    if not entries:
-        _platforms(vault).pop(name, None)
+    _service.delete_entry(vault, str(entry.get("id", "")))
     save_vault(vault)
     io.set_status(t("entry.deleted", lang=vault.lang))
 
@@ -455,27 +454,27 @@ def cmd_rename_platform(io: "IO", vault: Vault) -> None:
     action = io.readline("  r) rename  d) delete  b) back: ").strip().lower()
     if action == "r":
         new_name = io.readline("  new name: ").strip().lower()
-        if not _is_valid_platform(new_name):
-            io.println(t("platform.invalid", lang=vault.lang))
+        try:
+            _service.rename_platform(vault, name, new_name)
+        except _service.ServiceError as exc:
+            key = "platform.invalid" if exc.code == "service.invalid_platform" else "err.platform_invalid"
+            io.println(t(key, lang=vault.lang))
             return
-        if new_name in plats:
-            io.println(t("err.platform_invalid", lang=vault.lang))
-            return
-        plats[new_name] = plats.pop(name)
         save_vault(vault)
         io.set_status(t("platform.renamed", lang=vault.lang))
     elif action == "d":
         confirm = io.readline(f"  delete platform '{name}'? type 'yes': ").strip()
         if confirm == "yes":
-            plats.pop(name, None)
+            _service.delete_platform(vault, name)
             save_vault(vault)
             io.set_status(t("platform.deleted", lang=vault.lang))
 
 
 def cmd_change_password(io: "IO", vault: Vault) -> None:
     old = io.readline(t("pwd.change_old", lang=vault.lang), secret=True)
-    if not verify_current_password(vault, old):
-        time.sleep(_jitter())
+    try:
+        _service.verify_old_password(vault, old, sleep_fn=lambda s: time.sleep(s))
+    except _service.ServiceError:
         io.println(t("unlock.fail", lang=vault.lang))
         return
     while True:
@@ -492,17 +491,7 @@ def cmd_change_password(io: "IO", vault: Vault) -> None:
         io.println(
             t("init.weak_warn", lang=vault.lang, n=RECOMMENDED_MASTER_LEN, min=MIN_MASTER_LEN)
         )
-    new_salt = secrets.token_bytes(SALT_LEN)
-    new_key = derive_key_scrypt(
-        new, new_salt, n=1 << vault._kdf_n_log2, r=vault._kdf_r, p=vault._kdf_p
-    )
-    old_state = (vault._key, vault._salt)
-    vault._key, vault._salt = new_key, new_salt
-    try:
-        save_vault(vault)
-    except Exception:
-        vault._key, vault._salt = old_state
-        raise
+    _service.apply_new_master_password(vault, new)
     io.set_status(t("pwd.changed", lang=vault.lang))
 
 

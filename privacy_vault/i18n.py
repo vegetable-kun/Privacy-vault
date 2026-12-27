@@ -152,6 +152,13 @@ STRINGS: dict[str, dict[str, str]] = {
         "gen.candidate": "  Generated candidate (save it now if you plan to use it): {pwd}",
         "gen.action_q": "  Use this password? y=use  r=regenerate  other=back to manual input: ",
         "gen.back_manual": "  Returning to manual password entry.",
+        # Service layer strings
+        "service.platform_exists": "Platform '{name}' already exists.",
+        "service.field_key_empty": "Custom field has a value but an empty key.",
+        "service.field_key_duplicate": "Duplicate custom field key: '{name}'.",
+        "service.external_modified": "The vault file was modified by another process.",
+        "service.reload_decrypt_failed": "Could not reload the vault with the current key (master password or format may have changed externally).",
+        "service.export_exists": "Export target already exists: {path}",
         "yes": "y",
     },
     "zh": {
@@ -300,6 +307,13 @@ STRINGS: dict[str, dict[str, str]] = {
         "gen.candidate": "  生成的候选密码（若用于主密码请立即妥善记录）：{pwd}",
         "gen.action_q": "  使用此密码？y=采用  r=重新生成  其他键=返回手动输入：",
         "gen.back_manual": "  已返回手动输入密码。",
+        # Service layer strings
+        "service.platform_exists": "平台 '{name}' 已存在。",
+        "service.field_key_empty": "自定义字段填写了值但键名为空。",
+        "service.field_key_duplicate": "自定义字段键名重复：'{name}'。",
+        "service.external_modified": "库文件已被其他进程修改。",
+        "service.reload_decrypt_failed": "无法用当前密钥重新加载磁盘库（主密码或格式可能已被外部修改）。",
+        "service.export_exists": "导出目标已存在：{path}",
         "yes": "y",
     },
 }

@@ -384,6 +384,12 @@ class IOAndReplTests(BaseTemp):
 
 
 class CliStartupAndPasswordTests(BaseTemp):
+    def setUp(self) -> None:
+        super().setUp()
+        patcher = mock.patch.object(cli, "_is_interactive_tty", return_value=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_help_has_no_init_and_documents_vault_path_env(self) -> None:
         out = io.StringIO()
         with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as ctx:

@@ -288,6 +288,52 @@ def _run_migrate_cli(
     return 0
 
 
+def _is_interactive_tty() -> bool:
+    """True when both stdin and stdout are attached to an interactive terminal."""
+    try:
+        return bool(sys.stdin.isatty() and sys.stdout.isatty())
+    except (AttributeError, ValueError):
+        return False
+
+
+def _import_tui_runner():
+    """Lazy-import TUI so `--cli` and headless usage never require Textual installed."""
+    from .tui import run_tui
+    return run_tui
+
+
+def _launch_tui(vault: Vault, *, keymap: str | None, explicit: bool, lang: str) -> int | None:
+    """Run TUI; return exit code, or None to fall back to line REPL (default mode only)."""
+    try:
+        runner = _import_tui_runner()
+    except ImportError as exc:
+        if explicit:
+            print(t("tui.err.missing_dep", lang=lang, err=exc), file=sys.stderr)
+            return 1
+        print(t("tui.warn.fallback_cli", lang=lang), file=sys.stderr)
+        return None
+    return int(runner(vault, keymap=keymap))
+
+
+def _post_unlock_interface(vault: Vault, args: argparse.Namespace, lang: str) -> int:
+    if args.cli:
+        run_repl(vault)
+        return 0
+    if args.tui:
+        if not _is_interactive_tty():
+            print(t("tui.err.non_tty", lang=lang), file=sys.stderr)
+            return 2
+        rc = _launch_tui(vault, keymap=args.keymap, explicit=True, lang=lang)
+        return int(rc) if rc is not None else 1
+    # Default: TUI on interactive terminals, line REPL otherwise (or when textual missing).
+    if _is_interactive_tty():
+        rc = _launch_tui(vault, keymap=args.keymap, explicit=False, lang=lang)
+        if rc is not None:
+            return rc
+    run_repl(vault)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     pre_lang = detect_startup_lang()
     epilog = (
@@ -305,7 +351,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--vault", help="path to vault file (overrides VAULT_PATH and ~/.vault)")
     parser.add_argument("--migrate", action="store_true", help="explicitly migrate a v1 vault to v2 (never run implicitly)")
     parser.add_argument("--lang", choices=list(SUPPORTED_LANGS), default=None, help="startup language override (zh/en)")
+    parser.add_argument("--cli", action="store_true", help="force legacy line-by-line interactive CLI (never TUI)")
+    parser.add_argument("--tui", action="store_true", help="force full-screen TUI (requires an interactive terminal and textual)")
+    parser.add_argument("--keymap", choices=["standard", "vim"], default=None, help="initial TUI keymap profile (default: remembered choice or standard)")
     args = parser.parse_args(argv)
+    if args.cli and args.tui:
+        parser.error("--cli and --tui are mutually exclusive")
 
     lang = detect_startup_lang(args.lang)
     path = Path(args.vault).expanduser() if args.vault else _default_vault_path()
@@ -322,8 +373,7 @@ def main(argv: list[str] | None = None) -> int:
         password = _prompt_new_password(lang, getpass.getpass)
         vault = create_vault(path, password, lang=lang)
         print(t("init.created", lang=lang))
-        run_repl(vault)
-        return 0
+        return _post_unlock_interface(vault, args, lang)
 
     try:
         ver = peek_file_version(path)
@@ -347,5 +397,4 @@ def main(argv: list[str] | None = None) -> int:
     if vault is None:
         return 2
 
-    run_repl(vault)
-    return 0
+    return _post_unlock_interface(vault, args, lang)

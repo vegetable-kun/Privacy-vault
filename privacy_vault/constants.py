@@ -45,4 +45,4 @@ CLIPBOARD_CLEAR_SECONDS = 30
 
 V1_REQUIRED_EXIT_CODE = 3
 
-EXIT_BANNER = "https://github.com/vegetable-kun/Privacy-vault 关注谢谢^_^"
+EXIT_BANNER = "项目https://github.com/vegetable-kun/Privacy-vault 关注谢谢瞄^_^"

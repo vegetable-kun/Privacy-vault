@@ -404,6 +404,8 @@ def run_tui(
     sleep_fn: Callable[[float], None] | None = None,
 ) -> int:
     """Run the full-screen Textual TUI for an already-unlocked vault and return exit code."""
+    from ..constants import EXIT_BANNER
+
     mode = load_keymap_pref(keymap)
     app = VaultApp(vault, keymap_mode=mode, persist_keymap=persist_keymap, sleep_fn=sleep_fn)
     result = app.run()
@@ -411,4 +413,7 @@ def run_tui(
     if app.exit_notice:
         import sys
         print(app.exit_notice, file=sys.stderr)
+    # Printed after app.run() returns so the alternate screen is already closed
+    # and this lands on the user's normal terminal as the final line.
+    print(EXIT_BANNER)
     return rc

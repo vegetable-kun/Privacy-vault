@@ -26,6 +26,7 @@ from .commands import (
 )
 from .constants import (
     DEFAULT_VAULT_NAME,
+    EXIT_BANNER,
     LEGACY_VERSION,
     MAX_UNLOCK_ATTEMPTS,
     MIN_MASTER_LEN,
@@ -151,6 +152,7 @@ def _save_and_quit(io: IO, vault: Vault) -> None:
     except Exception as exc:
         io.println(t("save.fail", lang=vault.lang, err=exc))
     io.println(t("goodbye", lang=vault.lang))
+    io.println(EXIT_BANNER)
     sys.exit(0)
 
 

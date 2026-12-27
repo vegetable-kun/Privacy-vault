@@ -367,6 +367,43 @@ class IOAndReplTests(BaseTemp):
         self.assertEqual(out.count(v.STRINGS["zh"]["goodbye"]), 1)
         self.assertEqual(out.count(v.STRINGS["zh"]["save.ok"]), 1)
 
+    def test_cli_exit_prints_repo_banner_as_last_line(self) -> None:
+        from privacy_vault.constants import EXIT_BANNER
+
+        expected = "https://github.com/vegetable-kun/Privacy-vault 关注谢谢^_^"
+        self.assertEqual(EXIT_BANNER, expected)
+        for lang in ("zh", "en"):
+            for choice in ("0", "q", "quit"):
+                vault = self.make_vault(name=f"exit-{lang}-{choice}.vault")
+                vault.lang = lang
+                fake = FakeIO([])
+                with mock.patch.object(fake, "read_menu_choice", return_value=choice):
+                    with self.assertRaises(SystemExit) as ctx:
+                        cli.run_repl(vault, io_obj=fake)
+                self.assertEqual(ctx.exception.code, 0)
+                lines = [ln for ln in fake.text().splitlines() if ln.strip()]
+                self.assertEqual(lines[-1], expected)
+                self.assertEqual(fake.text().count(expected), 1)
+
+    def test_tui_run_prints_repo_banner_to_restored_terminal(self) -> None:
+        from privacy_vault.tui import app as tui_app
+
+        vault = self.make_vault()
+        with tempfile.TemporaryDirectory() as cfg_dir:
+            for rc_want in (0, 2):
+                fake_app = mock.MagicMock()
+                fake_app.run.return_value = rc_want
+                fake_app.exit_notice = ""
+                buf = io.StringIO()
+                with mock.patch.object(tui_app, "VaultApp", return_value=fake_app), \
+                        mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": cfg_dir}), \
+                        contextlib.redirect_stdout(buf):
+                    rc_got = tui_app.run_tui(vault, persist_keymap=False)
+                self.assertEqual(rc_got, rc_want)
+                lines = buf.getvalue().splitlines()
+                self.assertEqual(lines[-1], "https://github.com/vegetable-kun/Privacy-vault 关注谢谢^_^")
+                self.assertEqual(buf.getvalue().count("https://github.com/vegetable-kun/Privacy-vault"), 1)
+
     def test_query_commands_print_exactly_once(self) -> None:
         vault = self.make_vault()
         vault.data["platforms"]["github"] = {"entries": seed_entries()[:1]}

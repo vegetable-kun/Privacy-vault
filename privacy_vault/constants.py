@@ -44,3 +44,5 @@ MAX_UNLOCK_ATTEMPTS = 3
 CLIPBOARD_CLEAR_SECONDS = 30
 
 V1_REQUIRED_EXIT_CODE = 3
+
+EXIT_BANNER = "https://github.com/vegetable-kun/Privacy-vault 关注谢谢^_^"

@@ -25,7 +25,7 @@
 - 用**系统 Python** 创建虚拟环境（不要使用临时沙箱 / IDE 内嵌运行时 Python，否则换到普通终端后 `.venv` 可能无法启动）：
 
 ```sh
-cd /home/cxk/git-design/Privacy-vault        # 或你克隆仓库的路径
+cd /path/to/directory/Privacy-vault        # 你克隆仓库的路径
 /usr/bin/python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 ```
@@ -46,7 +46,7 @@ sudo apt install xsel
 # 默认打开 ~/.vault
 .venv/bin/python vault.py
 
-# 指定库文件（例如项目目录下的 ./.vault）
+# 指定密码库（例如项目目录下的 ./.vault）
 .venv/bin/python vault.py --vault ./.vault
 
 # 模块方式运行
@@ -58,7 +58,7 @@ sudo apt install xsel
 # 强制全屏 TUI（要求 stdin 与 stdout 都是交互终端，否则报错退出码 2）
 .venv/bin/python vault.py --vault ./.vault --tui
 
-# 指定初始 TUI 键位方案（standard 或 vim）
+# 指定初始 TUI 键位方案（standard/vim）
 .venv/bin/python vault.py --vault ./.vault --keymap vim
 
 # 环境变量指定库文件
@@ -79,7 +79,7 @@ VAULT_PATH=./.vault .venv/bin/python vault.py
 
 ```sh
 # 追加到 ~/.bashrc 后重新打开终端，或先执行 source ~/.bashrc
-echo 'export VAULT_PATH=/home/cxk/git-design/Privacy-vault/.vault' >> ~/.bashrc
+echo 'export VAULT_PATH=/home/user/Privacy-vault/.vault' >> ~/.bashrc
 ```
 
 常用命令行参数（`--help` 中均可查看）：

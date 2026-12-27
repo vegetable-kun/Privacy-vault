@@ -211,10 +211,11 @@ ModalScreen {
 }
 .modal-error {
     height: auto;
-    min-height: 1;
+    min-height: 0;
     color: $error;
     text-style: bold;
     margin-top: 1;
+    margin-bottom: 0;
 }
 .modal-warn {
     height: auto;
@@ -231,12 +232,12 @@ ModalScreen {
     margin-left: 2;
 }
 .form-row {
-    height: auto;
+    height: 3;
     width: 1fr;
-    margin-bottom: 1;
+    margin-bottom: 0;
 }
 .form-label {
-    width: 16;
+    width: 20;
     height: 3;
     content-align: left middle;
     padding-right: 1;
@@ -268,11 +269,78 @@ ModalScreen {
     margin-left: 1;
 }
 .form-scroll {
-    height: auto;
-    max-height: 28;
+    height: 1fr;
+    min-height: 8;
+    max-height: 21;
     width: 1fr;
     border: round $surface-lighten-2;
     padding: 0 1;
+}
+#fields-container {
+    height: auto;
+    width: 1fr;
+}
+.field-row Input {
+    height: 3;
+}
+.fields-head {
+    height: 3;
+    align: left middle;
+}
+.fields-head .form-label {
+    height: 3;
+}
+#pm-list {
+    height: 10;
+    max-height: 40%;
+    border: round $primary-darken-2;
+    margin-bottom: 1;
+}
+#gen-candidate {
+    border: round $primary-darken-1;
+    padding: 0 1;
+    height: auto;
+    min-height: 3;
+    background: $background;
+    color: $text;
+}
+.label-line {
+    height: 1;
+    margin-bottom: 0;
+    color: $text-muted;
+}
+ModalScreen .tools-row {
+    height: 3;
+    align: left middle;
+    margin-top: 0;
+}
+ModalScreen .tools-row Button {
+    height: 1;
+    border: none;
+    margin-left: 1;
+    min-width: 0;
+}
+#mp-status {
+    height: auto;
+    margin-bottom: 0;
+}
+LockScreen {
+    align: center middle;
+    background: $background;
+}
+.lock-box {
+    width: 64;
+    max-width: 90%;
+    height: auto;
+    border: round $warning;
+    background: $surface;
+    padding: 2 3;
+}
+.lock-box Input {
+    margin-bottom: 1;
+}
+.lock-box Button {
+    margin-left: 0;
 }
 #palette-input {
     margin-bottom: 1;
@@ -283,16 +351,13 @@ ModalScreen {
     border: round $primary-darken-2;
 }
 #help-scroll {
-    height: auto;
+    height: 1fr;
+    min-height: 6;
     max-height: 24;
     width: 1fr;
 }
 .help-line {
     height: 1;
-}
-.lock-box {
-    width: 60;
-    border: round $warning;
 }
 RadioSet {
     height: auto;
@@ -318,5 +383,40 @@ Checkbox {
 #conflict-summary {
     margin-bottom: 1;
     text-style: bold;
+}
+ModalScreen .button-row {
+    height: 3;
+    align: right middle;
+}
+ModalScreen .button-row Button {
+    height: 3;
+    border: none;
+}
+ModalScreen .button-row .fields-head {
+    height: 3;
+}
+ModalScreen .fields-head {
+    align: left middle;
+}
+.form-row Input {
+    width: 1fr;
+}
+ModalScreen #form-password {
+    width: 1fr;
+}
+ModalScreen #btn-form-pwd-vis {
+    width: 7;
+    min-width: 7;
+    height: 3;
+    border: none;
+    margin-left: 1;
+}
+ModalScreen #btn-form-gen {
+    width: 16;
+    min-width: 12;
+    max-width: 18;
+    height: 3;
+    border: none;
+    margin-left: 1;
 }
 """

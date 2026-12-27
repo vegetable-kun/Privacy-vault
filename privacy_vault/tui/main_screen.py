@@ -313,8 +313,10 @@ class MainScreen(Screen):
         if event.data_table.id != _PANE_TABLE:
             return
         event.stop()
-        # MainScreen.on_key handles Enter directly and stops it; fallback for mouse double-click/enter.
-        self.open_detail_modal_for_selection()
+        if self.app.ui_phase >= 3 and self._bp == "wide":
+            self._open_edit_for_selection()
+        else:
+            self.open_detail_modal_for_selection()
 
     def on_list_view_highlighted(self, event: ListView.Highlighted) -> None:
         if self._suppress or event.list_view.id != _PANE_PLATFORM:
@@ -489,6 +491,93 @@ class MainScreen(Screen):
         self.refresh_platforms()
         self.refresh_entries(preserve_selection=False)
 
+    # --------------------------------------------------------- phase 3 actions
+
+    def _open_add_form(self, *, preset: dict[str, Any] | None = None) -> None:
+        from .forms import EntryFormModal
+        modal = EntryFormModal(platform=self.current_platform or "", preset=preset, is_edit=False)
+        self.app.show_modal(modal, callback=lambda res: self._after_entry_form(res, None))  # type: ignore[attr-defined]
+
+    def _open_edit_for_selection(self) -> None:
+        eid = self.selected_entry_id()
+        if eid:
+            self._open_edit_for_id(eid)
+
+    def _open_edit_for_id(self, entry_id: str, *, preset: dict[str, Any] | None = None) -> None:
+        from .forms import EntryFormModal
+        got = service.get_entry(self.app.vault, entry_id)  # type: ignore[attr-defined]
+        if got is None and preset is None:
+            self.app.set_status(t("service.entry_not_found", lang=self.app.vault.lang), "warn")  # type: ignore[attr-defined]
+            return
+        pname, entry = got if got is not None else (str((preset or {}).get("platform", "")), preset or {})  # type: ignore[assignment]
+        modal = EntryFormModal(entry=entry if got is not None else None, platform=pname, preset=preset if got is None else None, is_edit=True)
+        self.app.show_modal(modal, callback=lambda res: self._after_entry_form(res, entry_id))  # type: ignore[attr-defined]
+
+    def _after_entry_form(self, res: Any, entry_id: str | None) -> None:
+        if not (isinstance(res, tuple) and len(res) == 2 and res[0] == "save"):
+            return
+        payload = dict(res[1])
+        if entry_id is None:
+            def mutator(v: Any) -> dict[str, Any]:
+                return service.add_entry(
+                    v, payload["platform"], payload["username"], payload["password"],
+                    title=payload["title"], url=payload["url"], tags=payload["tags"],
+                    notes=payload["notes"], fields=payload["fields"],
+                )
+        else:
+            def mutator(v: Any) -> dict[str, Any]:
+                return service.update_entry(
+                    v, entry_id, platform=payload["platform"], username=payload["username"],
+                    password=payload["password"], title=payload["title"], url=payload["url"],
+                    tags=payload["tags"], fields=payload["fields"], notes=payload["notes"],
+                )
+
+        def _ok(saved: dict[str, Any]) -> None:
+            saved_id = str(saved.get("id", entry_id or ""))
+            self.refresh_chrome()
+            self.refresh_platforms()
+            self.refresh_entries(select_entry_id=saved_id or None)
+
+        def _reopen_on_cancel() -> None:
+            # External conflict where user cancelled: bring form back prefilled with their input.
+            self.call_after_refresh(lambda: self._reopen_form_preserving(entry_id, payload))
+
+        self.app.run_session_write(mutator, on_success=_ok, on_cancel=_reopen_on_cancel)  # type: ignore[attr-defined]
+
+    def _reopen_form_preserving(self, entry_id: str | None, payload: dict[str, Any]) -> None:
+        if entry_id is None:
+            self._open_add_form(preset=payload)
+        else:
+            self._open_edit_for_id(entry_id, preset=payload)  # type: ignore[arg-type]
+
+    def _confirm_delete_selection(self) -> None:
+        got = self.selected_entry_with_platform()
+        if got is None:
+            return
+        from .modals import ConfirmModal
+        lang = self.app.vault.lang  # type: ignore[attr-defined]
+        pname, entry = got
+        eid = str(entry.get("id", ""))
+        uname = str(entry.get("username", "") or "")
+        cnt = next((c for n, c in service.list_platforms(self.app.vault) if n == pname), 0)  # type: ignore[attr-defined]
+        body = t("tui.del.body", lang=lang, user=uname, plat=pname)
+        if cnt <= 1:
+            body += "\n" + t("tui.del.last_in_plat", lang=lang, plat=pname)
+
+        def _confirmed(yes: Any) -> None:
+            if yes is True:
+                self.app.run_session_write(lambda v: service.delete_entry(v, eid))  # type: ignore[attr-defined]
+
+        self.app.show_modal(ConfirmModal(t("tui.del.title", lang=lang), body), callback=_confirmed)  # type: ignore[attr-defined]
+
+    def open_platform_manager(self) -> None:
+        from .forms import PlatformManageModal
+        self.app.show_modal(PlatformManageModal(), callback=lambda _r: self.refresh_all())  # type: ignore[attr-defined]
+
+    def open_change_master(self) -> None:
+        from .forms import ChangeMasterModal
+        self.app.show_modal(ChangeMasterModal(), callback=lambda _r: self.refresh_all())  # type: ignore[attr-defined]
+
     def _clear_pending_seq(self) -> None:
         self._pending_seq = ""
         if self._pending_timer is not None:
@@ -542,7 +631,7 @@ class MainScreen(Screen):
         ch = event.character or ""
         key = event.key
 
-        # Sequence completion (Vim gg; dd added in Commit 3)
+        # Sequence completion (Vim gg / dd)
         if self._pending_seq:
             seq = self._pending_seq + ch
             self._clear_pending_seq()
@@ -551,12 +640,22 @@ class MainScreen(Screen):
                 event.prevent_default()
                 self._jump_focused(True)
                 return
+            if app.keymap_mode == KEYMAP_VIM and seq == "dd":
+                event.stop()
+                event.prevent_default()
+                self._confirm_delete_selection()
+                return
             # Unrecognized continuation: fall through and handle current key normally.
 
         if key == "f7":
             event.stop()
             event.prevent_default()
             app.toggle_language()  # type: ignore[attr-defined]
+            return
+        if key == "escape":
+            event.stop()
+            event.prevent_default()
+            self.handle_escape_or_cancel()
             return
         if ch == "?" or key in ("?", "question_mark"):
             event.stop()
@@ -610,6 +709,17 @@ class MainScreen(Screen):
                 event.prevent_default()
                 self._set_pending_seq("g")
                 return
+            if ch == "d":
+                event.stop()
+                event.prevent_default()
+                if app.ui_phase >= 3:
+                    self._set_pending_seq("d")  # Vim requires dd within 0.8s; never delete on single d
+                return
+            if ch in ("i", "e") and app.ui_phase >= 3:
+                event.stop()
+                event.prevent_default()
+                self._open_edit_for_selection()
+                return
             if ch == "G" or key == "shift+g":
                 event.stop()
                 event.prevent_default()
@@ -636,6 +746,28 @@ class MainScreen(Screen):
                 event.prevent_default()
                 self._copy_field_selected()
                 return
+            if app.ui_phase >= 3:
+                if ch == "d":
+                    event.stop()
+                    event.prevent_default()
+                    self._confirm_delete_selection()
+                    return
+                if ch == "e":
+                    event.stop()
+                    event.prevent_default()
+                    self._open_edit_for_selection()
+                    return
+
+        if app.ui_phase >= 3 and ch == "a":
+            event.stop()
+            event.prevent_default()
+            self._open_add_form()
+            return
+        if app.ui_phase >= 3 and ch == "m":
+            event.stop()
+            event.prevent_default()
+            self.open_platform_manager()
+            return
 
         if key == "home":
             event.stop()
@@ -667,7 +799,10 @@ class MainScreen(Screen):
             if focused is not None and self._is_within(focused, self.query_one(f"#{_PANE_TABLE}", DataTable)):
                 event.stop()
                 event.prevent_default()
-                self.open_detail_modal_for_selection()
+                if self.app.ui_phase >= 3 and self._bp == "wide":
+                    self._open_edit_for_selection()
+                else:
+                    self.open_detail_modal_for_selection()
                 return
 
         if ch == "v":

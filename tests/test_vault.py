@@ -386,7 +386,7 @@ class BrowserCsvImportTests(VaultTestCase):
 if __name__ == "__main__":
     loader = unittest.defaultTestLoader
     suite = unittest.TestSuite()
-    for mod_name in ("test_crypto_format", "test_migration", "test_import_export", "test_cli_commands", "test_passwords_and_fields", "test_service", "test_tui_app", "test_vault"):
+    for mod_name in ("test_crypto_format", "test_migration", "test_import_export", "test_cli_commands", "test_passwords_and_fields", "test_service", "test_tui_app", "test_tui_forms", "test_vault"):
         suite.addTests(loader.loadTestsFromName(mod_name))
     runner = unittest.TextTestRunner(verbosity=2)
     result = runner.run(suite)

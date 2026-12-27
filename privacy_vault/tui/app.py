@@ -23,7 +23,7 @@ from .keymaps import (
 from .main_screen import MainScreen
 from .theme import TUI_CSS
 
-UI_PHASE = 2
+UI_PHASE = 3
 
 
 class VaultApp(App):
@@ -35,6 +35,8 @@ class VaultApp(App):
         Binding("ctrl+c", "ctrl_c_handler", priority=True, show=False),
         Binding("f8", "f8_toggle_keymap", priority=True, show=False),
         Binding("ctrl+p", "ctrl_p_palette", priority=True, show=False),
+        Binding("f4", "f4_master", priority=True, show=False),
+        Binding("f9", "f9_lock", priority=True, show=False),
     ]
 
     def __init__(
@@ -103,7 +105,7 @@ class VaultApp(App):
     # ------------------------------------------------------------- global actions
 
     def exit_clean(self, code: int = 0) -> None:
-        self.exit(code)
+        self.exit(result=int(code), return_code=int(code))
 
     def action_app_quit_clean(self) -> None:
         self.exit_clean(0)
@@ -129,6 +131,30 @@ class VaultApp(App):
             return
         from .modals import CommandPaletteModal
         self.show_modal(CommandPaletteModal(), callback=self._after_palette)
+
+    def action_f4_master(self) -> None:
+        if self.is_main_active and self.main_screen is not None:
+            self.main_screen.open_change_master()
+
+    def action_f9_lock(self) -> None:
+        self.lock_vault()
+
+    def lock_vault(self) -> None:
+        if self.locked or not self.is_main_active:
+            return
+        from textual.widgets import Input
+        from .lock import LockScreen
+
+        ms = self.main_screen
+        if ms is not None:
+            ms.remask_all()
+            ms._clear_pending_seq()
+            try:
+                ms.query_one("#search-input", Input).value = ""
+            except Exception:
+                pass
+        self.locked = True
+        self.push_screen(LockScreen())
 
     def _after_palette(self, cmd_id: Any) -> None:
         if cmd_id:
@@ -173,6 +199,7 @@ class VaultApp(App):
         force: bool = False,
         on_success: Callable[[Any], None] | None = None,
         on_cancel: Callable[[], None] | None = None,
+        on_error: Callable[[str], None] | None = None,
     ) -> bool:
         lang = self.vault.lang
         try:
@@ -186,17 +213,24 @@ class VaultApp(App):
                         self._reload_after_conflict()
                     elif ch == "overwrite":
                         self.run_session_write(
-                            mutator, force=True, on_success=on_success, on_cancel=on_cancel
+                            mutator, force=True, on_success=on_success,
+                            on_cancel=on_cancel, on_error=on_error,
                         )
                     elif on_cancel is not None:
                         on_cancel()
 
                 self.show_modal(ExternalConflictModal(), callback=_choice)
                 return False
-            self.set_status(exc.message(lang), "error")
+            msg = exc.message(lang)
+            self.set_status(msg, "error")
+            if on_error is not None:
+                on_error(msg)
             return False
         except Exception as exc:
-            self.set_status(t("save.fail", lang=lang, err=str(exc)), "error")
+            msg = t("save.fail", lang=lang, err=str(exc))
+            self.set_status(msg, "error")
+            if on_error is not None:
+                on_error(msg)
             return False
 
         self.last_saved_at = time.strftime("%H:%M:%S")
@@ -334,7 +368,14 @@ class VaultApp(App):
             "quit": lambda: self.exit_clean(0),
         }
         if self.ui_phase >= 3:
-            mapping.update(self._phase3_palette_mapping(ms))  # type: ignore[attr-defined]
+            mapping.update({
+                "add": ms._open_add_form,
+                "edit": ms._open_edit_for_selection,
+                "delete": ms._confirm_delete_selection,
+                "plat_manage": ms.open_platform_manager,
+                "master": ms.open_change_master,
+                "lock": self.lock_vault,
+            })
         if self.ui_phase >= 4:
             mapping.update(self._phase4_palette_mapping(ms))  # type: ignore[attr-defined]
         fn = mapping.get(cmd_id)

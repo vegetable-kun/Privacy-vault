@@ -7,11 +7,14 @@ Build (on Windows, from the repo root):
 Output: dist/PrivacyVault.exe (console subsystem so the TUI can take over the terminal).
 """
 
+import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 ROOT = Path(SPECPATH).resolve().parent  # noqa: F821 - SPECPATH is injected by PyInstaller
+ICON_PATH = ROOT / "packaging" / "privacy-vault.ico"
+VERSION_FILE = ROOT / "packaging" / "version_info.txt"
 
 hiddenimports = (
     collect_submodules("privacy_vault")
@@ -35,6 +38,11 @@ a = Analysis(
 
 pyz = PYZ(a.pure)
 
+# Windows-only version resource (icon works cross-platform).
+exe_options = {}
+if sys.platform == "win32":
+    exe_options["version"] = str(VERSION_FILE)
+
 exe = EXE(
     pyz,
     a.scripts,
@@ -52,4 +60,6 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    icon=str(ICON_PATH),
+    **exe_options,
 )

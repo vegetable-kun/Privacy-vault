@@ -26,7 +26,6 @@ from .themes import (
     DEFAULT_THEME,
     is_valid_theme,
     load_theme_pref,
-    next_theme,
     save_theme_pref,
 )
 
@@ -44,7 +43,7 @@ class VaultApp(App):
         Binding("ctrl+p", "ctrl_p_palette", priority=True, show=False),
         Binding("f4", "f4_master", priority=True, show=False),
         Binding("f9", "f9_lock", priority=True, show=False),
-        Binding("f10", "f10_cycle_theme", priority=True, show=False),
+        Binding("f10", "f10_theme_picker", priority=True, show=False),
         Binding("f5", "f5_import", priority=True, show=False),
         Binding("f6", "f6_export", priority=True, show=False),
     ]
@@ -143,10 +142,10 @@ class VaultApp(App):
     def action_f8_toggle_keymap(self) -> None:
         self.toggle_keymap()
 
-    def action_f10_cycle_theme(self) -> None:
+    def action_f10_theme_picker(self) -> None:
         if not self.is_main_active:
             return
-        self.cycle_theme()
+        self.open_theme_picker()
 
     def action_ctrl_p_palette(self) -> None:
         if not self.is_main_active:
@@ -367,14 +366,8 @@ class VaultApp(App):
         self.set_status(t("tui.theme.changed", lang=self.vault.lang, name=str(name)), "success")
         return True
 
-    def cycle_theme(self) -> str:
-        """F10: switch to the next built-in Textual color theme."""
-        new_name = next_theme(self.theme or DEFAULT_THEME)
-        self.apply_theme(new_name, persist=True)
-        return new_name
-
     def open_theme_picker(self) -> None:
-        """Ctrl+P command: list all built-in themes with live preview."""
+        """F10 / Ctrl+P command: list all built-in themes with live preview."""
         if not self.is_main_active:
             return
         from .modals import ThemePickerModal

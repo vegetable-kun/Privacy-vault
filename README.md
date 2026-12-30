@@ -42,15 +42,17 @@ sudo apt install xsel
 
 ### Windows 单文件 exe（可选）
 
-仓库内置 PyInstaller 打包配置 `packaging/privacy-vault.spec` 与 GitHub Actions 工作流 `.github/workflows/windows-build.yml`：推送到 `main`、PR 或手动触发时，会在 `windows-latest` 上跑完整 `unittest`、构建单文件控制台程序 `PrivacyVault.exe` 并上传 artifact（`PrivacyVault-windows-x64`）；推送 `v*` tag 时自动附加到 GitHub Release。也可在 Windows 本机构建：
+仓库内置 PyInstaller 打包配置 `packaging/privacy-vault.spec` 与 GitHub Actions 工作流 `.github/workflows/windows-build.yml`：推送到 `main`、PR 或手动触发时，会在 `windows-latest`（Python `3.12`）上跑完整 `unittest`、构建单文件控制台程序 `PrivacyVault.exe`、执行 `--version` / `--help` / `--self-test` 冒烟、生成 `SHA256SUMS.txt` 并上传 artifact（`PrivacyVault-windows-x64`）。工作流默认只读权限（`contents: read`），推送 `v*` tag 时才由独立的 `release` job（`contents: write`）把 `PrivacyVault.exe` 与 `SHA256SUMS.txt` 一并附加到 GitHub Release。也可在 Windows 本机构建：
 
 ```powershell
-python -m pip install -r requirements.txt pyinstaller
+python -m pip install -r requirements.txt -r requirements-build.txt
 pyinstaller packaging/privacy-vault.spec --noconfirm
 # 产物：dist\PrivacyVault.exe（默认库路径 %USERPROFILE%\.vault，可用 --vault 指定）
+# 校验下载文件：CertUtil -hashfile PrivacyVault.exe SHA256（与 SHA256SUMS.txt 对比）
 ```
 
-- 必须保留控制台子系统（spec 中 `console=True`），请使用 **Windows Terminal**（Win11 默认）或新版 conhost 运行；`--cli`、`--migrate`、全部 TUI 功能与快捷键（含 `F10` 配色切换）均与 Linux 版一致。
+- 必须保留控制台子系统（spec 中 `console=True`），请使用 **Windows Terminal**（Win11 默认）或新版 conhost 运行；`--cli`、`--migrate`、全部 TUI 功能与快捷键（含 `F10` 打开配色选择列表）均与 Linux 版一致。
+- exe 带自定义多尺寸图标（`packaging/privacy-vault.ico`）与 Windows 文件属性（产品名 `Privacy Vault`、版本号 `1.1.0` 等，见 `packaging/version_info.txt`）；可用 `PrivacyVault.exe --version` 与 `--self-test` 查看版本与离线自检（校验加密库与 TUI 模块已正确打包，不读写任何密码库）。
 - Windows 剪贴板使用系统 Win32 API（纯 `ctypes`，无需安装 `xclip`/`xsel`）；30 秒延时条件清理在冻结 exe 中通过隐藏参数 `--clipboard-clean SECONDS` 复用自身进程实现（`CREATE_NO_WINDOW` 隐藏子进程，不闪黑框）。
 - `ui.json` 在 Windows 下位于 `%APPDATA%\privacy-vault\ui.json`（若设置了 `XDG_CONFIG_HOME` 则优先使用）。
 - 已知限制：单文件 exe 每次启动需解压到临时目录，冷启动比源码运行慢 1–3 秒；未签名 exe 可能触发 SmartScreen 提示，介意可自行签名或改用 onedir 打包。
@@ -108,6 +110,8 @@ echo 'export VAULT_PATH=/home/user/Privacy-vault/.vault' >> ~/.bashrc
 - `--cli` / `--tui`：强制使用行式 REPL / 全屏 TUI，二者互斥（同时传入由 argparse 报错，退出码 `2`）。
 - `--keymap {standard,vim}`：指定本次启动的 TUI 初始键位方案（不传则读取上次保存的偏好，默认 `standard`）。`--cli` 下该参数忽略。
 - `--theme NAME`：指定本次启动的 TUI 配色主题（Textual 内置主题名，如 `dracula`、`nord`、`textual-light`；不传则读取上次保存的偏好，默认 `textual-dark`）。非法名称回退到已保存偏好/默认值；`--cli` 下该参数忽略。
+- `--version`：打印程序版本号（如 `Privacy Vault 1.1.0`）并退出。
+- `--self-test`：离线自检（校验 `cryptography` 加解密往返、`textual` 及 TUI 模块可导入、21 套主题清单可用；**不读写任何密码库**），逐项打印结果，末尾输出 `OK` 并返回 `0`，失败打印 `SELF-TEST FAILED: ...` 并返回 `1`。
 - `-h` / `--help`：显示帮助（含示例与路径优先级说明）。早期未实现的 `--init` 参数已移除；当目标库文件不存在时会自动进入交互式建库引导，建库完成后**直接进入所选界面（默认 TUI）**。
 
 ### TUI / 行式 REPL 自动分流规则
@@ -205,7 +209,7 @@ echo 'export VAULT_PATH=/home/user/Privacy-vault/.vault' >> ~/.bashrc
 
 - **解锁与首次建库留在普通终端**：进入 TUI 之前沿用原 `getpass` 主密码输入（不回显，3 次失败带 1.5～2.5 秒随机抖动后退出码 `2`）与建库确认；成功后 TUI 在终端**备用屏幕**运行，按 `Ctrl+Q`（或命令面板退出项）干净退出后自动还原原始终端画面。
 - **语言与键位切换**：`F7` 切换中/英（立即持久化到密码库本身）；`F8`（或点顶栏键位徽章）在 `Standard` 与 `Vim` 键位方案间实时切换，并写入用户配置文件 `$XDG_CONFIG_HOME/privacy-vault/ui.json`（未设 `XDG_CONFIG_HOME` 时为 `~/.config/privacy-vault/ui.json`；Windows 下为 `%APPDATA%\privacy-vault\ui.json`）。该文件权限 `0600`（Windows 使用默认 ACL）、原子写入，**只存非秘密配置 `{"keymap": ..., "theme": ...}`**，键位与主题合并读写、互不覆盖，绝不写入任何密码或密钥；写入失败静默忽略，不影响使用。
-- **配色主题（`F10` / `Ctrl+P`）**：内置 Textual 官方全部 21 套主题（默认 `textual-dark`，与旧版观感一致；另有 `textual-light`、`dracula`、`nord`、`gruvbox`、`catppuccin-*`、`solarized-*`、`tokyo-night`、`monokai`、`flexoki` 等，`ansi-dark`/`ansi-light` 依赖终端 16 色调色板）。`F10` 在主界面按固定顺序循环切换并在状态栏提示当前主题名；`Ctrl+P` 命令面板输入“配色/主题/theme”打开主题列表弹窗，`↑↓` 实时预览、`Enter` 应用并持久化、`Esc` 取消并还原。切换只改变颜色变量，不改动任何布局与交互。
+- **配色主题（`F10` / `Ctrl+P`）**：内置 Textual 官方全部 21 套主题（默认 `textual-dark`，与旧版观感一致；另有 `textual-light`、`dracula`、`nord`、`gruvbox`、`catppuccin-*`、`solarized-*`、`tokyo-night`、`monokai`、`flexoki` 等，`ansi-dark`/`ansi-light` 依赖终端 16 色调色板）。`F10` 在主界面打开主题**选择列表**（不是循环切换），也可在 `Ctrl+P` 命令面板输入“配色/主题/theme”打开同一列表；`↑↓` 实时预览、`Enter` 应用并持久化到 `ui.json`、`Esc` 取消并还原原主题。切换只改变颜色变量，不改动任何布局与交互。
 - **命令面板**：`Ctrl+P` 打开模糊/子串过滤命令面板（输入时字母只进搜索框、绝不触发列表快捷键），可执行新增/编辑/删除、导入/导出、修改主密码、切换语言/键位/配色主题、锁屏、退出等动作。
 
 ### 响应式布局
@@ -452,12 +456,13 @@ echo 'export VAULT_PATH=/home/user/Privacy-vault/.vault' >> ~/.bashrc
 Privacy-vault/
   vault.py                        # 薄入口脚本（re-export 公共 API，兼容旧版 import vault）
   requirements.txt                # cryptography>=51.0.1, textual>=8.2.8,<9.0
+  requirements-build.txt          # 构建依赖锁定（pyinstaller==6.22.3）
   README.md
   .gitignore                      # 忽略 .vault / *.vault / *.bak* / .venv 等
   privacy_vault/
     __init__.py                   # 包导出
     __main__.py                   # 支持 python -m privacy_vault
-    constants.py                  # v2 格式常量、Scrypt 参数、主密码与剪贴板常量
+    constants.py                  # 程序版本号 APP_VERSION、v2 格式常量、Scrypt 参数、主密码与剪贴板常量
     crypto.py                     # v2 AES-256-GCM + Scrypt、头部打包与白名单校验
     legacy_v1.py                  # 仅用于迁移解密的 v1 只读模块（无任何 v1 加密函数）
     migration.py                  # v1→v2 迁移：0600 备份、原子写、磁盘重读校验、失败回滚
@@ -468,11 +473,11 @@ Privacy-vault/
     io.py                         # 终端 IO、原始模式读取（Windows 无 termios 时降级为 readline）、颜色检测、last_msg 状态高亮
     importers.py                  # JSON/CSV/浏览器 CSV 导入导出与去重冲突引擎
     commands.py                   # --cli 菜单命令 handler (cmd_*)，部分复用 service
-    cli.py                        # COMMANDS 注册表、REPL、argparse、TTY 分流、--theme 与 --clipboard-clean 入口
+    cli.py                        # COMMANDS 注册表、REPL、argparse（--version/--self-test/--theme）、TTY 分流与 --clipboard-clean 入口
     i18n.py                       # 中英文文案与启动语言检测（含全部 tui.* 文案）
     tui/                          # Textual 全屏 TUI（延迟导入，--cli 不依赖）
       __init__.py                 # 导出 run_tui 入口
-      app.py                      # VaultApp 主应用、全局快捷键（含 F10 主题循环）、自动保存与冲突处理、轮询计时器
+      app.py                      # VaultApp 主应用、全局快捷键（含 F10 主题选择弹窗）、自动保存与冲突处理、轮询计时器
       main_screen.py              # 三栏工作台、搜索过滤、掩码详情、Standard/Vim 分发与窄屏适配
       forms.py                    # 所见即所得条目表单、密码生成器、平台管理、修改主密码弹窗
       io_wizard.py                # 导入暂存向导（Tab 路径补全、无密码预览、Ctrl+Y）与导出弹窗
@@ -481,12 +486,15 @@ Privacy-vault/
       widgets.py                  # 掩码常量与自定义列表/表格辅助
       keymaps.py                  # Standard/Vim 键位表、Footer 动作与快捷键元数据
       prefs.py                    # 非秘密 UI 偏好读写：ui.json 路径（XDG / %APPDATA%）与原子合并写入
-      themes.py                   # 21 套 Textual 内置配色主题清单、循环顺序、偏好读写
+      themes.py                   # 21 套 Textual 内置配色主题清单、显示顺序、偏好读写
       theme.py                    # 集中 CSS 主题与响应式样式（全部走主题颜色变量）
   packaging/
-    privacy-vault.spec            # PyInstaller 单文件 console exe 打包配置（Windows）
+    privacy-vault.spec            # PyInstaller 单文件 console exe 打包配置（Windows；含图标与版本资源）
+    privacy-vault.ico             # 多尺寸 Windows 应用图标（16–256 px）
+    icon.png                      # 图标源图（512 px）
+    version_info.txt              # Windows 文件属性版本资源（须与 APP_VERSION 一致）
   .github/workflows/
-    windows-build.yml             # Windows CI：跑全量测试 → 构建 PrivacyVault.exe → 上传 artifact / 发 Release
+    windows-build.yml             # Windows CI（仅 3.12）：测试 → 构建 exe → --version/--help/--self-test 冒烟 → SHA256SUMS → artifact；tag 时独立最小权限 job 发 Release
   tests/
     _legacy_fixture.py            # 测试专用 v1 加密夹具（原算法原样复制，仅测试用）
     test_vault.py                 # Vault/REPL 回归测试 + 全量测试聚合入口
@@ -497,10 +505,10 @@ Privacy-vault/
     test_passwords_and_fields.py  # 密码生成器、主密码 gen 流程与自定义 fields 编辑
     test_service.py               # service 纯业务层、VaultSession 外部修改阻断与回滚测试
     test_tui_app.py               # TUI 无头测试：三栏/响应式、双键位、掩码/剪贴板、搜索、命令面板、CLI 分流
-    test_themes.py                # 配色主题：21 套清单、持久化合并、F10 循环、选择弹窗预览/取消/应用、--theme 透传
+    test_themes.py                # 配色主题：21 套清单、持久化合并、F10 打开选择弹窗、预览/取消/应用、--theme 透传
     test_tui_forms.py             # TUI 表单、fields 校验、生成器回填、改主密码、F9 锁屏、弹窗尺寸边界测试
     test_tui_io.py                # TUI 导入预览无密码列、Ctrl+Y/Tab 补全、导出勾选与覆盖保护测试
-    test_windows_support.py       # Windows 兼容路径单测：Win32 剪贴板分发、冻结态 --clipboard-clean、APPDATA 路径、termios 降级
+    test_windows_support.py       # Windows 兼容路径单测：Win32 剪贴板分发、冻结态 --clipboard-clean、APPDATA 路径、termios 降级、打包资源一致性（图标/版本资源/构建依赖）
 ```
 
 ## 测试
@@ -528,7 +536,7 @@ Privacy-vault/
 - 导入 dry-run 后即使立即保存，磁盘与内存也绝无暂存数据泄漏；三种冲突模式与写盘失败回滚；CSV/JSON 导出权限 `0600` 与覆盖确认。
 - TUI 无头测试：三栏与窄/中屏布局切换、Standard/Vim 键位切换（含输入框聚焦时不误触快捷键）、固定 8 圆点掩码与临时揭示自动收回、剪贴板复制不泄露到屏幕、搜索不含密码明文、命令面板过滤不触发列表键、外部修改冲突三选处理、F9 锁屏不可绕过与 3 次失败退出码 `2`、改主密码后旧密码失效新密码可解密、导入预览表与截图 SVG 不含密码明文、导出强制勾选与禁止覆盖当前库自身。
 - 上述两种测试入口均在 **Python 3.12**（项目 `.venv`）与 **Python 3.14** 下全量跑通；TUI 依赖 `textual>=8.2.8,<9.0`。
-- 配色主题与 Windows 兼容：`tests/test_themes.py` 覆盖 21 套内置主题清单、`ui.json` 键位/主题合并持久化、`F10` 循环、命令面板打开主题选择弹窗的实时预览/`Esc` 还原/`Enter` 应用、`--theme` 透传；`tests/test_windows_support.py` 覆盖 Win32 剪贴板分发、冻结 exe 的 `--clipboard-clean` 子进程命令与无窗口标志、`%APPDATA%` 配置路径与无 `termios` 时的读菜单降级。Windows 兼容性由 `.github/workflows/windows-build.yml` 在 `windows-latest` 上跑全量测试验证。
+- 配色主题与 Windows 兼容：`tests/test_themes.py` 覆盖 21 套内置主题清单、`ui.json` 键位/主题合并持久化、`F10` 打开主题选择弹窗（取消还原、`Enter` 应用并持久化、弹窗打开时 F10 无效）、命令面板打开同一选择弹窗、`--theme` 透传；`tests/test_windows_support.py` 覆盖 Win32 剪贴板分发、冻结 exe 的 `--clipboard-clean` 子进程命令与无窗口标志、`%APPDATA%` 配置路径、无 `termios` 时的读菜单降级，以及 `--version` / `--self-test`（含失败路径）和打包资源一致性（ICO 多尺寸、版本资源与 `APP_VERSION` 同步、PyInstaller 版本锁定）。Windows 兼容性由 `.github/workflows/windows-build.yml` 在 `windows-latest` 上跑全量测试验证（其余 CLI 测试在 `tests/test_cli_commands.py`）。
 
 ## 开发说明：新增菜单项与界面分层
 

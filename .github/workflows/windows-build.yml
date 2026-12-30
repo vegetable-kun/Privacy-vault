@@ -69,21 +69,63 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.ref == 'refs/heads/main' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
     needs: build-windows
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Resolve release version
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          APP_VER=$(sed -n 's/^APP_VERSION = "\([^"]*\)".*/\1/p' privacy_vault/constants.py | head -n1)
+          if [ -z "$APP_VER" ]; then
+            echo "::error::APP_VERSION not found in privacy_vault/constants.py"
+            exit 1
+          fi
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+            if [[ "$TAG" != "v$APP_VER" ]]; then
+              echo "::error::Tag $TAG does not match APP_VERSION=v$APP_VER"
+              exit 1
+            fi
+            SHOULD_RELEASE=true
+          else
+            TAG="v$APP_VER"
+            if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              echo "Release $TAG already exists; skipping automatic release."
+              SHOULD_RELEASE=false
+            else
+              echo "Release $TAG does not exist yet; it will be created at $GITHUB_SHA."
+              SHOULD_RELEASE=true
+            fi
+          fi
+          {
+            echo "tag=$TAG"
+            echo "app_version=$APP_VER"
+            echo "should_release=$SHOULD_RELEASE"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Download exe artifact
+        if: steps.meta.outputs.should_release == 'true'
         uses: actions/download-artifact@v8
         with:
           name: PrivacyVault-windows-x64
           path: dist
 
-      - name: Attach exe and checksum to GitHub Release
+      - name: Create GitHub Release (auto tag on main / version tag)
+        if: steps.meta.outputs.should_release == 'true'
         uses: softprops/action-gh-release@v3
         with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
           files: |
             dist/PrivacyVault.exe
             dist/SHA256SUMS.txt

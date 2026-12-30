@@ -42,7 +42,13 @@ sudo apt install xsel
 
 ### Windows 单文件 exe（可选）
 
-仓库内置 PyInstaller 打包配置 `packaging/privacy-vault.spec` 与 GitHub Actions 工作流 `.github/workflows/windows-build.yml`：推送到 `main`、PR 或手动触发时，会在 `windows-latest`（Python `3.12`）上跑完整 `unittest`、构建单文件控制台程序 `PrivacyVault.exe`、执行 `--version` / `--help` / `--self-test` 冒烟、生成 `SHA256SUMS.txt` 并上传 artifact（`PrivacyVault-windows-x64`）。工作流默认只读权限（`contents: read`），推送 `v*` tag 时才由独立的 `release` job（`contents: write`）把 `PrivacyVault.exe` 与 `SHA256SUMS.txt` 一并附加到 GitHub Release。也可在 Windows 本机构建：
+仓库内置 PyInstaller 打包配置 `packaging/privacy-vault.spec` 与 GitHub Actions 工作流 `.github/workflows/windows-build.yml`：推送到 `main`、PR 或手动触发时，会在 `windows-latest`（Python `3.12`）上跑完整 `unittest`、构建单文件控制台程序 `PrivacyVault.exe`、执行 `--version` / `--help` / `--self-test` 冒烟、生成 `SHA256SUMS.txt` 并上传 artifact（`PrivacyVault-windows-x64`）。工作流默认只读权限（`contents: read`）；独立的 `release` job（仅该 job 有 `contents: write`）按以下规则自动发布：
+
+- **合并到 `main` 且构建成功后自动 Release（版本号驱动）**：`release` job 读取 `privacy_vault/constants.py` 的 `APP_VERSION` 得到 `vX.Y.Z`；若该版本的 GitHub Release 尚不存在，则自动在当前构建提交上创建 tag 并发布 Release（附件 `PrivacyVault.exe` + `SHA256SUMS.txt`，自动生成 Release Notes）；若该版本已发布过则跳过，不会重复发版。
+- **发新版步骤**：在改动中同步更新 `privacy_vault/constants.py` 的 `APP_VERSION` 与 `packaging/version_info.txt`（单元测试会强制两者一致，并校验 exe 版本资源），合并到 `main` 即可，无需手工打 tag。
+- **手动推送 `v*` tag 仍受支持**：会校验 tag 名与 `APP_VERSION` 一致（例如 `APP_VERSION = "1.2.0"` 对应 `v1.2.0`），不一致则报错终止；PR 触发的运行只跑测试/构建，不发布 Release。
+
+也可在 Windows 本机构建：
 
 ```powershell
 python -m pip install -r requirements.txt -r requirements-build.txt
@@ -52,7 +58,7 @@ pyinstaller packaging/privacy-vault.spec --noconfirm
 ```
 
 - 必须保留控制台子系统（spec 中 `console=True`），请使用 **Windows Terminal**（Win11 默认）或新版 conhost 运行；`--cli`、`--migrate`、全部 TUI 功能与快捷键（含 `F10` 打开配色选择列表）均与 Linux 版一致。
-- exe 带自定义多尺寸图标（`packaging/privacy-vault.ico`）与 Windows 文件属性（产品名 `Privacy Vault`、版本号 `1.1.0` 等，见 `packaging/version_info.txt`）；可用 `PrivacyVault.exe --version` 与 `--self-test` 查看版本与离线自检（校验加密库与 TUI 模块已正确打包，不读写任何密码库）。
+- exe 带自定义多尺寸图标（`packaging/privacy-vault.ico`）与 Windows 文件属性（产品名 `Privacy Vault`、版本号 `1.2.0` 等，见 `packaging/version_info.txt`）；可用 `PrivacyVault.exe --version` 与 `--self-test` 查看版本与离线自检（校验加密库与 TUI 模块已正确打包，不读写任何密码库）。
 - Windows 剪贴板使用系统 Win32 API（纯 `ctypes`，无需安装 `xclip`/`xsel`）；30 秒延时条件清理在冻结 exe 中通过隐藏参数 `--clipboard-clean SECONDS` 复用自身进程实现（`CREATE_NO_WINDOW` 隐藏子进程，不闪黑框）。
 - `ui.json` 在 Windows 下位于 `%APPDATA%\privacy-vault\ui.json`（若设置了 `XDG_CONFIG_HOME` 则优先使用）。
 - 已知限制：单文件 exe 每次启动需解压到临时目录，冷启动比源码运行慢 1–3 秒；未签名 exe 可能触发 SmartScreen 提示，介意可自行签名或改用 onedir 打包。
@@ -110,7 +116,7 @@ echo 'export VAULT_PATH=/home/user/Privacy-vault/.vault' >> ~/.bashrc
 - `--cli` / `--tui`：强制使用行式 REPL / 全屏 TUI，二者互斥（同时传入由 argparse 报错，退出码 `2`）。
 - `--keymap {standard,vim}`：指定本次启动的 TUI 初始键位方案（不传则读取上次保存的偏好，默认 `standard`）。`--cli` 下该参数忽略。
 - `--theme NAME`：指定本次启动的 TUI 配色主题（Textual 内置主题名，如 `dracula`、`nord`、`textual-light`；不传则读取上次保存的偏好，默认 `textual-dark`）。非法名称回退到已保存偏好/默认值；`--cli` 下该参数忽略。
-- `--version`：打印程序版本号（如 `Privacy Vault 1.1.0`）并退出。
+- `--version`：打印程序版本号（如 `Privacy Vault 1.2.0`）并退出。
 - `--self-test`：离线自检（校验 `cryptography` 加解密往返、`textual` 及 TUI 模块可导入、21 套主题清单可用；**不读写任何密码库**），逐项打印结果，末尾输出 `OK` 并返回 `0`，失败打印 `SELF-TEST FAILED: ...` 并返回 `1`。
 - `-h` / `--help`：显示帮助（含示例与路径优先级说明）。早期未实现的 `--init` 参数已移除；当目标库文件不存在时会自动进入交互式建库引导，建库完成后**直接进入所选界面（默认 TUI）**。
 
@@ -494,7 +500,7 @@ Privacy-vault/
     icon.png                      # 图标源图（512 px）
     version_info.txt              # Windows 文件属性版本资源（须与 APP_VERSION 一致）
   .github/workflows/
-    windows-build.yml             # Windows CI（仅 3.12）：测试 → 构建 exe → --version/--help/--self-test 冒烟 → SHA256SUMS → artifact；tag 时独立最小权限 job 发 Release
+    windows-build.yml             # Windows CI（仅 3.12）：测试 → 构建 exe → --version/--help/--self-test 冒烟 → SHA256SUMS → artifact；main 构建成功后独立最小权限 job 按 APP_VERSION 自动建 tag 发 Release（已发布则跳过）
   tests/
     _legacy_fixture.py            # 测试专用 v1 加密夹具（原算法原样复制，仅测试用）
     test_vault.py                 # Vault/REPL 回归测试 + 全量测试聚合入口

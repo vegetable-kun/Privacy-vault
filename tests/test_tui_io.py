@@ -272,7 +272,20 @@ class ExportWizardTests(TuiTestBase):
             await self.settle(pilot, 3)
             self.assertIsInstance(app.screen, modals.ConfirmModal)
             app.screen.query_one("#btn-confirm", Button).press()
-            ok2 = await wait_until(lambda: not isinstance(app.screen, io_wizard.ExportWizardModal))
+
+            # NOTE: while the confirm dialog is on top, app.screen is ConfirmModal
+            # (not ExportWizardModal), so wait for the main screen again AND the
+            # exported file to change; otherwise this races the to_thread export on
+            # slower schedulers (notably Windows runners).
+            def _export_finished() -> bool:
+                if app.screen is not ms:
+                    return False
+                try:
+                    return csv_dest.read_text("utf-8") != "OLD"
+                except OSError:
+                    return False
+
+            ok2 = await wait_until(_export_finished, timeout_s=4.0)
             self.assertTrue(ok2)
             await self.settle(pilot, 2)
             self.assertNotEqual(csv_dest.read_text("utf-8"), "OLD")

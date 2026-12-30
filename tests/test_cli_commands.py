@@ -227,7 +227,8 @@ class GetSecretAndClipboardTests(BaseTemp):
         fake_proc = mock.MagicMock()
         fake_proc.stdin = mock.MagicMock()
 
-        with mock.patch("privacy_vault.clipboard._copy_command", return_value=["xclip", "-selection", "clipboard"]), \
+        with mock.patch("privacy_vault.clipboard._is_windows", return_value=False), \
+             mock.patch("privacy_vault.clipboard._copy_command", return_value=["xclip", "-selection", "clipboard"]), \
              mock.patch("privacy_vault.clipboard._read_command", return_value=["xclip", "-selection", "clipboard", "-o"]), \
              mock.patch("privacy_vault.clipboard.subprocess.run") as m_run, \
              mock.patch("privacy_vault.clipboard.subprocess.Popen", return_value=fake_proc) as m_popen:
@@ -259,7 +260,8 @@ class GetSecretAndClipboardTests(BaseTemp):
     def test_clipboard_failure_does_not_print_password_or_schedule_cleaner(self) -> None:
         vault = self.make_vault()
         vault.data["platforms"]["github"] = {"entries": seed_entries()[:1]}
-        with mock.patch("privacy_vault.clipboard._copy_command", return_value=None), \
+        with mock.patch("privacy_vault.clipboard._is_windows", return_value=False), \
+             mock.patch("privacy_vault.clipboard._copy_command", return_value=None), \
              mock.patch("privacy_vault.clipboard.subprocess.run") as m_run, \
              mock.patch("privacy_vault.clipboard.subprocess.Popen") as m_popen:
             io1 = FakeIO(["github", "1", "2"])
@@ -271,7 +273,8 @@ class GetSecretAndClipboardTests(BaseTemp):
         self.assertEqual(io1.last_msg, "")
 
     def test_cleaner_only_clears_when_content_unchanged(self) -> None:
-        with mock.patch("privacy_vault.clipboard._read_command", return_value=["xsel", "--clipboard", "--output"]), \
+        with mock.patch("privacy_vault.clipboard._is_windows", return_value=False), \
+             mock.patch("privacy_vault.clipboard._read_command", return_value=["xsel", "--clipboard", "--output"]), \
              mock.patch("privacy_vault.clipboard._copy_command", return_value=["xsel", "--clipboard", "--input"]):
             # Same content -> clears
             with mock.patch("privacy_vault.clipboard.subprocess.run") as m_run:
@@ -328,6 +331,7 @@ class IOAndReplTests(BaseTemp):
             self.assertEqual(IO(force_color=False).color_enabled, False)
             self.assertEqual(IO(force_color=True).color_enabled, True)
 
+    @unittest.skipIf(os.name == "nt", "POSIX termios raw mode test")
     def test_raw_mode_q_only_quits_when_buffer_empty(self) -> None:
         def run_with_bytes(byte_chunks: list[bytes]) -> str:
             stdin_mock = mock.MagicMock()
@@ -370,7 +374,7 @@ class IOAndReplTests(BaseTemp):
     def test_cli_exit_prints_repo_banner_as_last_line(self) -> None:
         from privacy_vault.constants import EXIT_BANNER
 
-        expected = "https://github.com/vegetable-kun/Privacy-vault 关注谢谢^_^"
+        expected = "项目https://github.com/vegetable-kun/Privacy-vault 关注谢谢瞄^_^"
         self.assertEqual(EXIT_BANNER, expected)
         for lang in ("zh", "en"):
             for choice in ("0", "q", "quit"):
@@ -401,7 +405,7 @@ class IOAndReplTests(BaseTemp):
                     rc_got = tui_app.run_tui(vault, persist_keymap=False)
                 self.assertEqual(rc_got, rc_want)
                 lines = buf.getvalue().splitlines()
-                self.assertEqual(lines[-1], "https://github.com/vegetable-kun/Privacy-vault 关注谢谢^_^")
+                self.assertEqual(lines[-1], "项目https://github.com/vegetable-kun/Privacy-vault 关注谢谢瞄^_^")
                 self.assertEqual(buf.getvalue().count("https://github.com/vegetable-kun/Privacy-vault"), 1)
 
     def test_query_commands_print_exactly_once(self) -> None:
@@ -461,7 +465,8 @@ class CliStartupAndPasswordTests(BaseTemp):
         m_repl.assert_called_once()
         vault_arg = m_repl.call_args.args[0]
         self.assertEqual(vault_arg.path, target)
-        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+        if os.name != "nt":  # Windows has no POSIX mode bits
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
         self.assertEqual(target.read_bytes()[4], 2)
 
     def test_min_password_2_and_weak_warning_below_12(self) -> None:

@@ -76,7 +76,8 @@ def create_encrypted_backup(path: Path, original_blob: bytes, *, timestamp: str 
             candidate = path.parent / f"{base_name}-{idx}.vault"
             idx += 1
     try:
-        os.fchmod(fd, 0o600)
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
         with os.fdopen(fd, "wb") as f:
             f.write(original_blob)
             f.flush()

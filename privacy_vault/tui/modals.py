@@ -11,6 +11,7 @@ from textual.widgets import Button, Input, Label, ListItem, ListView, Static
 from .. import service
 from ..i18n import t
 from .keymaps import help_lines, mode_badge
+from .themes import available_themes
 from .widgets import DetailItem, DetailPanelView, PlatformItem, PlainLabel, PlainStatic
 
 
@@ -236,6 +237,77 @@ class PlatformPickerModal(BaseModal):
             self._choose_current()
         else:
             self.dismiss(("cancel",))
+
+
+class ThemePickerModal(BaseModal):
+    """Pick one of the built-in Textual color themes with live preview."""
+
+    def __init__(self, current: str | None = None) -> None:
+        super().__init__()
+        self._current = current
+        self._themes = available_themes()
+
+    def compose(self) -> ComposeResult:
+        lang = self.app.vault.lang  # type: ignore[attr-defined]
+        items = [ListItem(PlainLabel(name)) for name in self._themes]
+        with Vertical(classes="modal-box"):
+            yield _modal_title(t("tui.theme.title", lang=lang))
+            yield ListView(*items, id="theme-list")
+            yield PlainStatic(t("tui.theme.hint", lang=lang), classes="modal-warn")
+            yield _button_row(
+                Button(t("tui.btn.cancel", lang=lang), id="btn-theme-cancel", compact=True),
+                Button(t("tui.btn.apply", lang=lang), id="btn-theme-ok", variant="primary", compact=True),
+            )
+
+    def on_mount(self) -> None:
+        lv = self.query_one("#theme-list", ListView)
+        try:
+            idx = self._themes.index(self._current) if self._current in self._themes else 0
+        except ValueError:
+            idx = 0
+
+        def _set() -> None:
+            if lv.children:
+                lv.index = min(idx, len(lv.children) - 1)
+                lv.focus()
+
+        lv.call_after_refresh(_set)
+
+    def _selected_key(self) -> str | None:
+        lv = self.query_one("#theme-list", ListView)
+        idx = lv.index
+        if idx is None or not (0 <= idx < len(self._themes)):
+            return None
+        return self._themes[idx]
+
+    def escape_result(self) -> Any:
+        return ("cancel", None)
+
+    def on_list_view_highlighted(self, event: ListView.Highlighted) -> None:
+        if event.list_view.id != "theme-list":
+            return
+        idx = event.list_view.index
+        if idx is not None and 0 <= idx < len(self._themes):
+            preview = getattr(self.app, "preview_theme", None)
+            if callable(preview):
+                preview(self._themes[idx])
+
+    def on_list_view_selected(self, event: ListView.Selected) -> None:
+        if event.list_view.id != "theme-list":
+            return
+        event.stop()
+        key = self._selected_key()
+        if key is not None:
+            self.dismiss(("ok", key))
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        if event.button.id == "btn-theme-ok":
+            key = self._selected_key()
+            if key is not None:
+                self.dismiss(("ok", key))
+        else:
+            self.dismiss(("cancel", None))
 
 
 class HelpModal(BaseModal):

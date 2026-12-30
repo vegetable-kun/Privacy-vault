@@ -1,52 +1,43 @@
-"""Standard / Vim keymap definitions, hints and non-secret UI keymap preference.
+"""Standard / Vim keymap definitions, hints and non-secret UI preferences.
 
-Only the selected keymap name is stored in `~/.config/privacy-vault/ui.json`
-(or `$XDG_CONFIG_HOME/privacy-vault/ui.json`), mode 0600, outside the repo and
-never touching vault files.
+Only the selected keymap and theme names are stored in
+``~/.config/privacy-vault/ui.json`` (or ``$XDG_CONFIG_HOME/privacy-vault/ui.json``;
+on Windows ``%APPDATA%/privacy-vault/ui.json`` unless XDG_CONFIG_HOME is set),
+mode 0600 on POSIX, outside the repo and never touching vault files.
 """
 from __future__ import annotations
 
-import json
-import os
 from dataclasses import dataclass
 from pathlib import Path
 
 from ..i18n import t
-from ..storage import atomic_write
+from .prefs import load_ui_prefs, set_ui_pref, ui_config_path
 
 KEYMAP_STANDARD = "standard"
 KEYMAP_VIM = "vim"
 VALID_KEYMAPS = (KEYMAP_STANDARD, KEYMAP_VIM)
+KEYMAP_PREF_KEY = "keymap"
 
 
 def keymap_config_path() -> Path:
-    xdg = (os.environ.get("XDG_CONFIG_HOME") or "").strip()
-    base = Path(xdg).expanduser() if xdg else (Path.home() / ".config")
-    return base / "privacy-vault" / "ui.json"
+    """Backward-compatible alias for the shared ui.json path."""
+    return ui_config_path()
 
 
 def load_keymap_pref(cli_override: str | None = None) -> str:
     if cli_override in VALID_KEYMAPS:
         return str(cli_override)
-    path = keymap_config_path()
-    try:
-        if path.exists():
-            obj = json.loads(path.read_text("utf-8"))
-            if isinstance(obj, dict) and obj.get("keymap") in VALID_KEYMAPS:
-                return str(obj["keymap"])
-    except (OSError, ValueError):
-        pass
+    pref = load_ui_prefs().get(KEYMAP_PREF_KEY)
+    if pref in VALID_KEYMAPS:
+        return str(pref)
     return KEYMAP_STANDARD
 
 
 def save_keymap_pref(mode: str) -> None:
     if mode not in VALID_KEYMAPS:
         return
-    try:
-        atomic_write(keymap_config_path(), json.dumps({"keymap": mode}).encode("utf-8"))
-    except OSError:
-        # Keymap memory is a convenience; never fail UI because config dir is read-only.
-        pass
+    # Merges with other UI prefs (e.g. theme); never fails the UI.
+    set_ui_pref(KEYMAP_PREF_KEY, mode)
 
 
 @dataclass(frozen=True)
@@ -83,13 +74,14 @@ SHORTCUTS: tuple[ShortcutInfo, ...] = (
     ShortcutInfo("export", 4, "F6", "F6", "tui.sc.export", "tui.scd.export"),
     ShortcutInfo("lang", 2, "F7", "F7", "tui.sc.lang", "tui.scd.lang"),
     ShortcutInfo("keymap", 2, "F8", "F8", "tui.sc.keymap", "tui.scd.keymap"),
+    ShortcutInfo("theme", 2, "F10", "F10", "tui.sc.theme", "tui.scd.theme"),
     ShortcutInfo("help", 2, "?", "?", "tui.sc.help", "tui.scd.help"),
     ShortcutInfo("palette", 2, "Ctrl+P", "Ctrl+P", "tui.sc.palette", "tui.scd.palette"),
     ShortcutInfo("quit", 2, "q, Ctrl+Q", "q, Ctrl+Q", "tui.sc.quit", "tui.scd.quit"),
 )
 
 _FOOTER_ACTIONS = (
-    "focus", "search", "reveal", "copy_pwd", "add", "edit", "import", "export", "keymap", "help",
+    "focus", "search", "reveal", "copy_pwd", "add", "edit", "import", "export", "keymap", "theme", "help",
 )
 
 

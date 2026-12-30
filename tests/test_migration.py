@@ -108,7 +108,8 @@ class MigrationCoreTests(unittest.TestCase):
     def test_successful_migration_preserves_data_and_backup(self) -> None:
         res = m.migrate_v1_to_v2(self.vault_path, self.password, sleep_fn=lambda _: None)
         self.assertTrue(res.backup_path.exists())
-        self.assertEqual(stat.S_IMODE(res.backup_path.stat().st_mode), 0o600)
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(res.backup_path.stat().st_mode), 0o600)
         self.assertEqual(res.backup_path.read_bytes(), self.blob)
         self.assertTrue(res.backup_path.name.endswith(".vault"))
         self.assertEqual((res.platforms, res.entries), (2, 2))
@@ -120,7 +121,8 @@ class MigrationCoreTests(unittest.TestCase):
         assert loaded is not None
         self.assertEqual(loaded.lang, "zh")
         self.assertEqual(loaded.data, Vault_data(self.plaintext))
-        self.assertEqual(stat.S_IMODE(self.vault_path.stat().st_mode), 0o600)
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(self.vault_path.stat().st_mode), 0o600)
 
     def test_backup_name_is_gitignored(self) -> None:
         res = m.migrate_v1_to_v2(self.vault_path, self.password, sleep_fn=lambda _: None)

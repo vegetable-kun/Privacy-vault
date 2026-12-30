@@ -246,14 +246,16 @@ class ImportExportServiceTests(ServiceBase):
         # Export 0600 and overwrite protection
         dest = self.dir / "export.json"
         s.export_file(vault, dest, "json")
-        self.assertEqual(stat.S_IMODE(dest.stat().st_mode), 0o600)
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(dest.stat().st_mode), 0o600)
         with self.assertRaises(s.ServiceError) as ctx:
             s.export_file(vault, dest, "json", overwrite=False)
         self.assertEqual(ctx.exception.code, "service.export_exists")
 
         csv_dest = self.dir / "export.csv"
         s.export_file(vault, csv_dest, "csv")
-        self.assertEqual(stat.S_IMODE(csv_dest.stat().st_mode), 0o600)
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(csv_dest.stat().st_mode), 0o600)
         st2, sk2 = s.parse_import_file(csv_dest, "csv")
         self.assertEqual((len(st2), sk2), (2, 0))
 

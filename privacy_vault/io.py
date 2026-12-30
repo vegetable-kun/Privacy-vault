@@ -4,8 +4,13 @@ from __future__ import annotations
 import getpass
 import os
 import sys
-import termios
-import tty
+
+try:  # POSIX-only modules; absent on Windows (falls back to plain readline).
+    import termios
+    import tty
+except ImportError:  # pragma: no cover - exercised on Windows
+    termios = None  # type: ignore[assignment]
+    tty = None  # type: ignore[assignment]
 
 
 def _detect_color(force_color: bool | None = None) -> bool:
@@ -48,14 +53,13 @@ class IO:
         - '\\x03' returns with "\\x03" so the caller can implement a two-strike
           interrupt confirmation flow.
         """
+        if termios is None or tty is None:
+            return self._read_menu_choice_line()
         try:
             fd = sys.stdin.fileno()
             old = termios.tcgetattr(fd)
         except (termios.error, ValueError, OSError, AttributeError):
-            line = sys.stdin.readline()
-            if line == "":
-                return "q"
-            return line.strip()
+            return self._read_menu_choice_line()
 
         tty.setraw(fd)
         try:
@@ -96,6 +100,17 @@ class IO:
                     sys.stdout.flush()
         finally:
             termios.tcsetattr(fd, termios.TCSADRAIN, old)
+
+    @staticmethod
+    def _read_menu_choice_line() -> str:
+        """Plain line-based fallback (non-TTY, or Windows without termios)."""
+        try:
+            line = sys.stdin.readline()
+        except KeyboardInterrupt:
+            return "\x03"
+        if line == "":
+            return "q"
+        return line.strip()
 
     def println(self, msg: str = "") -> None:
         """Print immediately, once. Never touches last_msg (no surprise gold replay)."""

@@ -1,0 +1,118 @@
+"""Unit tests for Windows compatibility paths (Win32/OS APIs are mocked)."""
+from __future__ import annotations
+
+import io as std_io
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from privacy_vault import clipboard as cb  # noqa: E402
+from privacy_vault import cli  # noqa: E402
+from privacy_vault import io as io_mod  # noqa: E402
+from privacy_vault.tui import prefs  # noqa: E402
+
+
+class WindowsClipboardDispatchTests(unittest.TestCase):
+    def test_windows_copy_read_clear_use_win32_wrappers(self) -> None:
+        secret = "秘密-pw".encode("utf-8")
+        with mock.patch("privacy_vault.clipboard._is_windows", return_value=True), \
+             mock.patch("privacy_vault.clipboard._win_set_text", return_value=True) as m_set, \
+             mock.patch("privacy_vault.clipboard._win_get_text", return_value=secret) as m_get:
+            self.assertTrue(cb.copy_secret(secret))
+            m_set.assert_called_once_with("秘密-pw")
+            self.assertEqual(cb.read_clipboard(), secret)
+            self.assertTrue(cb.clear_clipboard_if_unchanged(secret))
+            self.assertEqual(m_set.call_args_list[-1], mock.call(""))
+            # Different clipboard content -> never cleared.
+            m_set.reset_mock()
+            m_get.return_value = b"user-copied-something-else"
+            self.assertFalse(cb.clear_clipboard_if_unchanged(b"secret"))
+            m_set.assert_not_called()
+            self.assertTrue(cb.has_clipboard_tool())
+
+    def test_windows_empty_secret_not_copied(self) -> None:
+        with mock.patch("privacy_vault.clipboard._is_windows", return_value=True), \
+             mock.patch("privacy_vault.clipboard._win_set_text") as m_set:
+            self.assertFalse(cb.copy_secret(b""))
+            m_set.assert_not_called()
+
+    def test_windows_cleaner_command_frozen_uses_hidden_flag(self) -> None:
+        with mock.patch.object(sys, "frozen", True, create=True):
+            cmd = cb._cleaner_command(30)
+        self.assertEqual(cmd, [sys.executable, "--clipboard-clean", "30"])
+
+    def test_cleaner_command_non_frozen_uses_module(self) -> None:
+        self.assertEqual(
+            cb._cleaner_command(30),
+            [sys.executable, "-m", "privacy_vault.clipboard", "--clean", "30"],
+        )
+
+    def test_schedule_clear_windows_frozen_popen_no_window(self) -> None:
+        fake_proc = mock.MagicMock()
+        fake_proc.stdin = mock.MagicMock()
+        with mock.patch.object(sys, "frozen", True, create=True), \
+             mock.patch("privacy_vault.clipboard._is_windows", return_value=True), \
+             mock.patch("privacy_vault.clipboard.subprocess.Popen", return_value=fake_proc) as m_popen, \
+             mock.patch("privacy_vault.clipboard.subprocess.CREATE_NO_WINDOW", 0x08000000, create=True):
+            ok = cb.schedule_clipboard_clear(b"pw-secret", 30)
+        self.assertTrue(ok)
+        args, kwargs = m_popen.call_args
+        self.assertEqual(args[0], [sys.executable, "--clipboard-clean", "30"])
+        self.assertNotIn("start_new_session", kwargs)
+        self.assertEqual(kwargs.get("creationflags"), 0x08000000)
+        self.assertIsNone(kwargs.get("cwd"))
+        fake_proc.stdin.write.assert_called_once_with(b"pw-secret")
+        fake_proc.stdin.close.assert_called_once()
+
+    def test_clipboard_clean_flag_dispatches_to_runner(self) -> None:
+        stdin = mock.MagicMock()
+        stdin.buffer = std_io.BytesIO(b"expected-pw")
+        with mock.patch.object(sys, "stdin", stdin), \
+             mock.patch("privacy_vault.clipboard.run_cleaner", return_value=True) as m_run:
+            rc = cli.main(["--clipboard-clean", "30"])
+        self.assertEqual(rc, 0)
+        m_run.assert_called_once_with(30.0, b"expected-pw")
+        with mock.patch.object(sys, "stdin", stdin):
+            self.assertEqual(cli.main(["--clipboard-clean", "notnum"]), 2)
+            self.assertEqual(cli.main(["--clipboard-clean"]), 2)
+            self.assertEqual(cli.main(["--clipboard-clean", "1", "extra"]), 2)
+
+
+class WindowsConfigPathTests(unittest.TestCase):
+    def test_appdata_path_when_windows_and_no_xdg(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.dict(os.environ, {"APPDATA": d}, clear=True), \
+                 mock.patch.object(prefs, "_is_windows", return_value=True):
+                p = prefs.ui_config_path()
+            self.assertEqual(p, Path(d) / "privacy-vault" / "ui.json")
+
+    def test_xdg_takes_precedence_on_windows_for_isolation(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.dict(os.environ, {"APPDATA": "/nope", "XDG_CONFIG_HOME": d}, clear=True), \
+                 mock.patch.object(prefs, "_is_windows", return_value=True):
+                p = prefs.ui_config_path()
+            self.assertEqual(p, Path(d) / "privacy-vault" / "ui.json")
+
+
+class IoFallbackTests(unittest.TestCase):
+    def test_read_menu_choice_line_fallback_without_termios(self) -> None:
+        with mock.patch.object(io_mod, "termios", None), mock.patch.object(io_mod, "tty", None), \
+             mock.patch.object(sys, "stdin", std_io.StringIO("3\n")):
+            self.assertEqual(io_mod.IO().read_menu_choice(), "3")
+        with mock.patch.object(io_mod, "termios", None), mock.patch.object(io_mod, "tty", None), \
+             mock.patch.object(sys, "stdin", std_io.StringIO("")):
+            self.assertEqual(io_mod.IO().read_menu_choice(), "q")
+        with mock.patch.object(io_mod, "termios", None), mock.patch.object(io_mod, "tty", None), \
+             mock.patch.object(sys, "stdin", std_io.StringIO("1q\n")):
+            self.assertEqual(io_mod.IO().read_menu_choice(), "1q")
+
+
+if __name__ == "__main__":
+    unittest.main()

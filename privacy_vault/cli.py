@@ -304,7 +304,14 @@ def _import_tui_runner():
     return run_tui
 
 
-def _launch_tui(vault: Vault, *, keymap: str | None, explicit: bool, lang: str) -> int | None:
+def _launch_tui(
+    vault: Vault,
+    *,
+    keymap: str | None,
+    theme: str | None = None,
+    explicit: bool,
+    lang: str,
+) -> int | None:
     """Run TUI; return exit code, or None to fall back to line REPL (default mode only)."""
     try:
         runner = _import_tui_runner()
@@ -314,7 +321,7 @@ def _launch_tui(vault: Vault, *, keymap: str | None, explicit: bool, lang: str) 
             return 1
         print(t("tui.warn.fallback_cli", lang=lang), file=sys.stderr)
         return None
-    return int(runner(vault, keymap=keymap))
+    return int(runner(vault, keymap=keymap, theme=theme))
 
 
 def _post_unlock_interface(vault: Vault, args: argparse.Namespace, lang: str) -> int:
@@ -325,18 +332,43 @@ def _post_unlock_interface(vault: Vault, args: argparse.Namespace, lang: str) ->
         if not _is_interactive_tty():
             print(t("tui.err.non_tty", lang=lang), file=sys.stderr)
             return 2
-        rc = _launch_tui(vault, keymap=args.keymap, explicit=True, lang=lang)
+        rc = _launch_tui(vault, keymap=args.keymap, theme=args.theme, explicit=True, lang=lang)
         return int(rc) if rc is not None else 1
     # Default: TUI on interactive terminals, line REPL otherwise (or when textual missing).
     if _is_interactive_tty():
-        rc = _launch_tui(vault, keymap=args.keymap, explicit=False, lang=lang)
+        rc = _launch_tui(vault, keymap=args.keymap, theme=args.theme, explicit=False, lang=lang)
         if rc is not None:
             return rc
     run_repl(vault)
     return 0
 
 
+def _maybe_run_clipboard_cleaner(argv: list[str] | None) -> int | None:
+    """Hidden ``--clipboard-clean SECONDS`` entry used by the frozen exe cleaner.
+
+    The detached cleaner child re-launches the same executable with this flag,
+    reads the expected secret from stdin, sleeps, then clears the clipboard only
+    if it still holds that exact secret. Returns None when not in cleaner mode.
+    """
+    args = list(sys.argv[1:] if argv is None else argv)
+    if not args or args[0] != "--clipboard-clean":
+        return None
+    if len(args) != 2:
+        return 2
+    try:
+        seconds = float(args[1])
+    except ValueError:
+        return 2
+    from .clipboard import run_cleaner
+
+    expected = sys.stdin.buffer.read()
+    return 0 if run_cleaner(seconds, expected) else 1
+
+
 def main(argv: list[str] | None = None) -> int:
+    cleaner_rc = _maybe_run_clipboard_cleaner(argv)
+    if cleaner_rc is not None:
+        return cleaner_rc
     pre_lang = detect_startup_lang()
     epilog = (
         "Vault path priority / 路径优先级: --vault > VAULT_PATH env > ~/.vault\n\n"
@@ -356,6 +388,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cli", action="store_true", help="force legacy line-by-line interactive CLI (never TUI)")
     parser.add_argument("--tui", action="store_true", help="force full-screen TUI (requires an interactive terminal and textual)")
     parser.add_argument("--keymap", choices=["standard", "vim"], default=None, help="initial TUI keymap profile (default: remembered choice or standard)")
+    parser.add_argument(
+        "--theme",
+        default=None,
+        metavar="NAME",
+        help="initial TUI color theme (a built-in Textual theme name, e.g. dracula, nord, textual-light; ignored with --cli)",
+    )
     args = parser.parse_args(argv)
     if args.cli and args.tui:
         parser.error("--cli and --tui are mutually exclusive")

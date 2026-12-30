@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 import stat
 import sys
 import unittest
@@ -227,7 +228,8 @@ class ExportWizardTests(TuiTestBase):
             self.assertTrue(ok)
             await self.settle(pilot, 3)
             self.assertTrue(dest.exists())
-            self.assertEqual(stat.S_IMODE(dest.stat().st_mode), 0o600)
+            if os.name != "nt":
+                self.assertEqual(stat.S_IMODE(dest.stat().st_mode), 0o600)
             data = json.loads(dest.read_text("utf-8"))
             self.assertIn("platforms", data)
             self.assertNotIn("pw-secret-alpha-111", app.status_msg)  # status never leaks password
@@ -274,7 +276,8 @@ class ExportWizardTests(TuiTestBase):
             self.assertTrue(ok2)
             await self.settle(pilot, 2)
             self.assertNotEqual(csv_dest.read_text("utf-8"), "OLD")
-            self.assertEqual(stat.S_IMODE(csv_dest.stat().st_mode), 0o600)
+            if os.name != "nt":
+                self.assertEqual(stat.S_IMODE(csv_dest.stat().st_mode), 0o600)
 
     async def test_import_and_export_buttons_reachable_via_topbar_and_palette(self) -> None:
         v = self.make_vault()

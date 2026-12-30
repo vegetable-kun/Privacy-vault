@@ -48,20 +48,23 @@ class TuiTestBase(unittest.IsolatedAsyncioTestCase):
         self._env_patcher.start()
         self.addCleanup(self._env_patcher.stop)
 
-        self.copy_mock = mock.patch("privacy_vault.clipboard.copy_secret", return_value=True).start()
-        self.sched_mock = mock.patch(
-            "privacy_vault.clipboard.schedule_clipboard_clear", return_value=True
-        ).start()
-        run_forbid = mock.patch(
+        p_copy = mock.patch("privacy_vault.clipboard.copy_secret", return_value=True)
+        p_sched = mock.patch("privacy_vault.clipboard.schedule_clipboard_clear", return_value=True)
+        p_run = mock.patch(
             "privacy_vault.clipboard.subprocess.run",
             side_effect=AssertionError("real clipboard subprocess forbidden in tests"),
-        ).start()
-        popen_forbid = mock.patch(
+        )
+        p_popen = mock.patch(
             "privacy_vault.clipboard.subprocess.Popen",
             side_effect=AssertionError("real clipboard Popen forbidden in tests"),
-        ).start()
-        for m in (self.copy_mock, self.sched_mock, run_forbid, popen_forbid):
-            self.addCleanup(m.stop)
+        )
+        self.copy_mock = p_copy.start()
+        self.sched_mock = p_sched.start()
+        p_run.start()
+        p_popen.start()
+        # addCleanup must receive the patcher.stop bound methods (not mock.stop).
+        for patcher in (p_copy, p_sched, p_run, p_popen):
+            self.addCleanup(patcher.stop)
 
     def make_vault(self, name: str = "v.vault", *, with_data: bool = True):
         path = (self.dir / name).resolve()
@@ -204,7 +207,8 @@ class MainScreenHeadlessTests(TuiTestBase):
             cfg = keymap_config_path()
             self.assertTrue(str(cfg).startswith(str(self.dir)))
             self.assertTrue(cfg.exists())
-            self.assertEqual(stat.S_IMODE(cfg.stat().st_mode), 0o600)
+            if os.name != "nt":
+                self.assertEqual(stat.S_IMODE(cfg.stat().st_mode), 0o600)
             self.assertEqual(json.loads(cfg.read_text("utf-8")), {"keymap": "vim"})
             self.assertEqual(load_keymap_pref(), "vim")
 

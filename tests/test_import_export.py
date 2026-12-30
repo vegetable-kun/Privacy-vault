@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import os
 import stat
 import sys
 import tempfile
@@ -228,7 +229,8 @@ class ImportExportTests(unittest.TestCase):
         # Then confirm overwrite with y
         io_ok = FakeIO(["b", str(dest), "y"])
         c.cmd_import_export(io_ok, vault)
-        self.assertEqual(stat.S_IMODE(dest.stat().st_mode), 0o600)
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(dest.stat().st_mode), 0o600)
         self.assertIn("已导出到", io_ok.last_msg)
         self.assertEqual(io_ok.text().count("已导出到"), 0)  # set_status only
 
@@ -264,7 +266,8 @@ class ImportExportTests(unittest.TestCase):
         dest = self.dir / "out.json"
         io1 = FakeIO(["a", str(dest)])
         c.cmd_import_export(io1, vault)
-        self.assertEqual(stat.S_IMODE(dest.stat().st_mode), 0o600)
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(dest.stat().st_mode), 0o600)
         self.assertTrue(json.loads(dest.read_text(encoding="utf-8"))["platforms"] == {})
         self.assertIn("已导出到", io1.last_msg)
 

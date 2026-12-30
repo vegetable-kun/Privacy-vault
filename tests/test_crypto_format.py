@@ -288,8 +288,9 @@ class StorageTests(unittest.TestCase):
             v = s.create_vault(path, "correct horse battery", lang="zh")
             v.data["platforms"]["github"] = {"entries": [{"username": "u", "password": "p"}]}
             s.save_vault(v)
-            mode_bits = stat.S_IMODE(path.stat().st_mode)
-            self.assertEqual(mode_bits, 0o600)
+            if os.name != "nt":  # POSIX mode bits are not enforced on Windows
+                mode_bits = stat.S_IMODE(path.stat().st_mode)
+                self.assertEqual(mode_bits, 0o600)
             loaded = s.load_vault(path, "correct horse battery", sleep_fn=lambda _: None)
             self.assertIsNotNone(loaded)
             assert loaded is not None

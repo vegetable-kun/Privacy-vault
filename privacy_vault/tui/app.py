@@ -22,6 +22,13 @@ from .keymaps import (
 )
 from .main_screen import MainScreen
 from .theme import TUI_CSS
+from .themes import (
+    DEFAULT_THEME,
+    is_valid_theme,
+    load_theme_pref,
+    next_theme,
+    save_theme_pref,
+)
 
 UI_PHASE = 4
 
@@ -37,6 +44,7 @@ class VaultApp(App):
         Binding("ctrl+p", "ctrl_p_palette", priority=True, show=False),
         Binding("f4", "f4_master", priority=True, show=False),
         Binding("f9", "f9_lock", priority=True, show=False),
+        Binding("f10", "f10_cycle_theme", priority=True, show=False),
         Binding("f5", "f5_import", priority=True, show=False),
         Binding("f6", "f6_export", priority=True, show=False),
     ]
@@ -48,12 +56,17 @@ class VaultApp(App):
         keymap_mode: str = KEYMAP_STANDARD,
         persist_keymap: bool = True,
         sleep_fn: Callable[[float], None] | None = None,
+        theme: str | None = None,
+        persist_theme: bool = True,
     ) -> None:
         super().__init__()
         self.vault = vault
         self.session = service.VaultSession(vault)
         self.keymap_mode = keymap_mode if keymap_mode in VALID_KEYMAPS else KEYMAP_STANDARD
         self.persist_keymap = persist_keymap
+        self.persist_theme = persist_theme
+        # Resolved at mount time (App.theme is a reactive attribute; set it in on_mount).
+        self._initial_theme = theme if is_valid_theme(theme) else load_theme_pref(None)
         self.sleep_fn = sleep_fn
         self.ui_phase = UI_PHASE
         self.status_msg = ""
@@ -80,6 +93,8 @@ class VaultApp(App):
         yield from ()
 
     def on_mount(self) -> None:
+        # Built-in Textual themes are registered by App.__init__; apply before the screen mounts.
+        self.theme = self._initial_theme
         self.push_screen(MainScreen())
         self.set_interval(1.0, self._tick_second)
         self.set_interval(5.0, self._poll_external)
@@ -127,6 +142,11 @@ class VaultApp(App):
 
     def action_f8_toggle_keymap(self) -> None:
         self.toggle_keymap()
+
+    def action_f10_cycle_theme(self) -> None:
+        if not self.is_main_active:
+            return
+        self.cycle_theme()
 
     def action_ctrl_p_palette(self) -> None:
         if not self.is_main_active:
@@ -329,6 +349,47 @@ class VaultApp(App):
             "info",
         )
 
+    # ------------------------------------------------------------- color theme
+
+    def preview_theme(self, name: str) -> bool:
+        """Apply a theme live without persisting (used by the picker preview)."""
+        if not is_valid_theme(name):
+            return False
+        self.theme = str(name)
+        return True
+
+    def apply_theme(self, name: str, *, persist: bool = True) -> bool:
+        """Apply a theme, optionally persist it to ui.json, and report in status bar."""
+        if not self.preview_theme(name):
+            return False
+        if persist and self.persist_theme:
+            save_theme_pref(str(name))
+        self.set_status(t("tui.theme.changed", lang=self.vault.lang, name=str(name)), "success")
+        return True
+
+    def cycle_theme(self) -> str:
+        """F10: switch to the next built-in Textual color theme."""
+        new_name = next_theme(self.theme or DEFAULT_THEME)
+        self.apply_theme(new_name, persist=True)
+        return new_name
+
+    def open_theme_picker(self) -> None:
+        """Ctrl+P command: list all built-in themes with live preview."""
+        if not self.is_main_active:
+            return
+        from .modals import ThemePickerModal
+
+        original = self.theme or DEFAULT_THEME
+
+        def _done(res: Any) -> None:
+            if isinstance(res, tuple) and len(res) == 2 and res[0] == "ok" and is_valid_theme(res[1]):
+                self.apply_theme(str(res[1]), persist=True)
+            else:
+                # Esc / Cancel: undo any live preview and restore the previous theme.
+                self.preview_theme(original)
+
+        self.show_modal(ThemePickerModal(original), callback=_done)
+
     # ------------------------------------------------------------- command palette
 
     def get_palette_commands(self) -> list[tuple[str, str, str]]:
@@ -351,6 +412,7 @@ class VaultApp(App):
             ("plat_picker", "tui.cmd.plat_picker", "choose platform 选择平台", 2),
             ("lang", "tui.cmd.lang", "language 切换语言 中文 english", 2),
             ("keymap", "tui.cmd.keymap", "keymap vim standard 键位", 2),
+            ("theme", "tui.cmd.theme", "theme color scheme theme 配色 主题 颜色 外观", 2),
             ("help", "tui.cmd.help", "help keys 帮助 快捷键", 2),
             ("quit", "tui.cmd.quit", "quit exit 退出", 2),
         ]
@@ -374,6 +436,7 @@ class VaultApp(App):
             "plat_picker": ms.open_platform_picker,
             "lang": self.toggle_language,
             "keymap": self.toggle_keymap,
+            "theme": self.open_theme_picker,
             "help": ms.open_help,
             "quit": lambda: self.exit_clean(0),
         }
@@ -402,12 +465,22 @@ def run_tui(
     keymap: str | None = None,
     persist_keymap: bool = True,
     sleep_fn: Callable[[float], None] | None = None,
+    theme: str | None = None,
+    persist_theme: bool = True,
 ) -> int:
     """Run the full-screen Textual TUI for an already-unlocked vault and return exit code."""
     from ..constants import EXIT_BANNER
 
     mode = load_keymap_pref(keymap)
-    app = VaultApp(vault, keymap_mode=mode, persist_keymap=persist_keymap, sleep_fn=sleep_fn)
+    resolved_theme = load_theme_pref(theme)
+    app = VaultApp(
+        vault,
+        keymap_mode=mode,
+        persist_keymap=persist_keymap,
+        sleep_fn=sleep_fn,
+        theme=resolved_theme,
+        persist_theme=persist_theme,
+    )
     result = app.run()
     rc = result if isinstance(result, int) else 0
     if app.exit_notice:

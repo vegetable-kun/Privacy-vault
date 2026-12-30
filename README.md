@@ -40,6 +40,21 @@ sudo apt install xsel
 
 > Wayland 会话若未提供 `xclip`/`xsel` 兼容层，剪贴板功能会提示工具不可用；程序**不会**因此把密码打印到屏幕兜底。
 
+### Windows 单文件 exe（可选）
+
+仓库内置 PyInstaller 打包配置 `packaging/privacy-vault.spec` 与 GitHub Actions 工作流 `.github/workflows/windows-build.yml`：推送到 `main`、PR 或手动触发时，会在 `windows-latest` 上跑完整 `unittest`、构建单文件控制台程序 `PrivacyVault.exe` 并上传 artifact（`PrivacyVault-windows-x64`）；推送 `v*` tag 时自动附加到 GitHub Release。也可在 Windows 本机构建：
+
+```powershell
+python -m pip install -r requirements.txt pyinstaller
+pyinstaller packaging/privacy-vault.spec --noconfirm
+# 产物：dist\PrivacyVault.exe（默认库路径 %USERPROFILE%\.vault，可用 --vault 指定）
+```
+
+- 必须保留控制台子系统（spec 中 `console=True`），请使用 **Windows Terminal**（Win11 默认）或新版 conhost 运行；`--cli`、`--migrate`、全部 TUI 功能与快捷键（含 `F10` 配色切换）均与 Linux 版一致。
+- Windows 剪贴板使用系统 Win32 API（纯 `ctypes`，无需安装 `xclip`/`xsel`）；30 秒延时条件清理在冻结 exe 中通过隐藏参数 `--clipboard-clean SECONDS` 复用自身进程实现（`CREATE_NO_WINDOW` 隐藏子进程，不闪黑框）。
+- `ui.json` 在 Windows 下位于 `%APPDATA%\privacy-vault\ui.json`（若设置了 `XDG_CONFIG_HOME` 则优先使用）。
+- 已知限制：单文件 exe 每次启动需解压到临时目录，冷启动比源码运行慢 1–3 秒；未签名 exe 可能触发 SmartScreen 提示，介意可自行签名或改用 onedir 打包。
+
 ### 运行方式与库文件路径优先级
 
 ```sh
@@ -60,6 +75,9 @@ sudo apt install xsel
 
 # 指定初始 TUI 键位方案（standard/vim）
 .venv/bin/python vault.py --vault ./.vault --keymap vim
+
+# 指定本次启动的 TUI 配色主题（Textual 内置主题名，如 dracula / nord / textual-light）
+.venv/bin/python vault.py --vault ./.vault --theme dracula
 
 # 环境变量指定库文件
 VAULT_PATH=./.vault .venv/bin/python vault.py
@@ -89,6 +107,7 @@ echo 'export VAULT_PATH=/home/user/Privacy-vault/.vault' >> ~/.bashrc
 - `--lang {zh,en}`：覆盖启动阶段语言（`zh` 中文，`en` 英文）。
 - `--cli` / `--tui`：强制使用行式 REPL / 全屏 TUI，二者互斥（同时传入由 argparse 报错，退出码 `2`）。
 - `--keymap {standard,vim}`：指定本次启动的 TUI 初始键位方案（不传则读取上次保存的偏好，默认 `standard`）。`--cli` 下该参数忽略。
+- `--theme NAME`：指定本次启动的 TUI 配色主题（Textual 内置主题名，如 `dracula`、`nord`、`textual-light`；不传则读取上次保存的偏好，默认 `textual-dark`）。非法名称回退到已保存偏好/默认值；`--cli` 下该参数忽略。
 - `-h` / `--help`：显示帮助（含示例与路径优先级说明）。早期未实现的 `--init` 参数已移除；当目标库文件不存在时会自动进入交互式建库引导，建库完成后**直接进入所选界面（默认 TUI）**。
 
 ### TUI / 行式 REPL 自动分流规则
@@ -185,8 +204,9 @@ echo 'export VAULT_PATH=/home/user/Privacy-vault/.vault' >> ~/.bashrc
 ### 解锁、建库与界面切换
 
 - **解锁与首次建库留在普通终端**：进入 TUI 之前沿用原 `getpass` 主密码输入（不回显，3 次失败带 1.5～2.5 秒随机抖动后退出码 `2`）与建库确认；成功后 TUI 在终端**备用屏幕**运行，按 `Ctrl+Q`（或命令面板退出项）干净退出后自动还原原始终端画面。
-- **语言与键位切换**：`F7` 切换中/英（立即持久化到密码库本身）；`F8`（或点顶栏键位徽章）在 `Standard` 与 `Vim` 键位方案间实时切换，并写入用户配置文件 `$XDG_CONFIG_HOME/privacy-vault/ui.json`（未设 `XDG_CONFIG_HOME` 时为 `~/.config/privacy-vault/ui.json`）。该文件权限 `0600`、原子写入，**只存非秘密配置 `{"keymap": ...}`**，绝不写入任何密码或密钥；写入失败静默忽略，不影响使用。
-- **命令面板**：`Ctrl+P` 打开模糊/子串过滤命令面板（输入时字母只进搜索框、绝不触发列表快捷键），可执行新增/编辑/删除、导入/导出、修改主密码、切换语言/键位、锁屏、退出等动作。
+- **语言与键位切换**：`F7` 切换中/英（立即持久化到密码库本身）；`F8`（或点顶栏键位徽章）在 `Standard` 与 `Vim` 键位方案间实时切换，并写入用户配置文件 `$XDG_CONFIG_HOME/privacy-vault/ui.json`（未设 `XDG_CONFIG_HOME` 时为 `~/.config/privacy-vault/ui.json`；Windows 下为 `%APPDATA%\privacy-vault\ui.json`）。该文件权限 `0600`（Windows 使用默认 ACL）、原子写入，**只存非秘密配置 `{"keymap": ..., "theme": ...}`**，键位与主题合并读写、互不覆盖，绝不写入任何密码或密钥；写入失败静默忽略，不影响使用。
+- **配色主题（`F10` / `Ctrl+P`）**：内置 Textual 官方全部 21 套主题（默认 `textual-dark`，与旧版观感一致；另有 `textual-light`、`dracula`、`nord`、`gruvbox`、`catppuccin-*`、`solarized-*`、`tokyo-night`、`monokai`、`flexoki` 等，`ansi-dark`/`ansi-light` 依赖终端 16 色调色板）。`F10` 在主界面按固定顺序循环切换并在状态栏提示当前主题名；`Ctrl+P` 命令面板输入“配色/主题/theme”打开主题列表弹窗，`↑↓` 实时预览、`Enter` 应用并持久化、`Esc` 取消并还原。切换只改变颜色变量，不改动任何布局与交互。
+- **命令面板**：`Ctrl+P` 打开模糊/子串过滤命令面板（输入时字母只进搜索框、绝不触发列表快捷键），可执行新增/编辑/删除、导入/导出、修改主密码、切换语言/键位/配色主题、锁屏、退出等动作。
 
 ### 响应式布局
 
@@ -200,7 +220,7 @@ echo 'export VAULT_PATH=/home/user/Privacy-vault/.vault' >> ~/.bashrc
 
 1. **默认掩码**：详情面板中 `password` 以及全部 `fields` 自定义字段的值都显示为固定 **8 个圆点** `••••••••`（不暴露真实长度）；`username`、`title`、`url`、`tags`、`notes`、`id`（完整 id）、`updated_at` 正常显示。中间条目表格**不显示短 id 列，也不显示密码列**。
 2. **临时揭示（`Space`）**：详情面板（或窄/中屏详情弹窗）聚焦字段按 `Space` 切换式揭示当前字段。**以下任一情况立即全部恢复掩码**：切换行/条目、切换平台、打开任何弹窗、按 `F9` 锁屏、应用失去焦点再返回（`AppBlur`/`AppFocus` 安全收回）。表单内的密码输入框默认也是掩码输入（`password=True`），可用 `F3` 或“显隐”按钮临时看明文、离开密码框（失焦）即恢复掩码；表单内自定义字段值默认明文显示以便直接编辑。
-3. **剪贴板复制**：对条目按 `c`（Vim 亦可 `y`）复制密码；详情字段复制或 Vim `Y`/`C` 复制字段值。沿用 `clipboard.copy_secret`（秘密通过 stdin 管道传给 `xclip`/`xsel`，不进命令行参数）与 `clipboard.schedule_clipboard_clear`（独立子进程 30 秒后仅在剪贴板仍是该值时清除）；状态栏显示倒计时，**即使退出 TUI 进程，30 秒条件清理子进程仍照常工作**。若缺少 `xclip`/`xsel`，状态栏只提示复制失败，**绝不把密码打印出来兜底**。
+3. **剪贴板复制**：对条目按 `c`（Vim 亦可 `y`）复制密码；详情字段复制或 Vim `Y`/`C` 复制字段值。Linux 下沿用 `clipboard.copy_secret`（秘密通过 stdin 管道传给 `xclip`/`xsel`，不进命令行参数），Windows 下使用纯 `ctypes` 调 Win32 剪贴板 API（`CF_UNICODETEXT`，无需外部工具）；`clipboard.schedule_clipboard_clear` 启动独立子进程（Linux `python -m privacy_vault.clipboard --clean`，冻结 exe 使用隐藏参数 `--clipboard-clean`），30 秒后仅在剪贴板仍是该值时清除；状态栏显示倒计时，**即使退出 TUI 进程，30 秒条件清理子进程仍照常工作**。若缺少 `xclip`/`xsel`，状态栏只提示复制失败，**绝不把密码打印出来兜底**。
 
 ### Standard 与 Vim 双键位
 
@@ -220,7 +240,7 @@ echo 'export VAULT_PATH=/home/user/Privacy-vault/.vault' >> ~/.bashrc
 | 平台管理（重命名/删除平台） | `m` | `m` |
 | 导入 / 导出 | `F5` / `F6`（也可点顶栏按钮或 `Ctrl+P`） | `F5` / `F6` |
 | 修改主密码 / 锁屏 | `F4` / `F9` | `F4` / `F9` |
-| 帮助 / 语言 / 键位切换 | `?` / `F7` / `F8` | `?` / `F7` / `F8` |
+| 帮助 / 语言 / 键位切换 / 配色 | `?` / `F7` / `F8` / `F10` | `?` / `F7` / `F8` / `F10` |
 
 > **防误触铁律**：任何 `Input` 输入框聚焦时，所有字母键只用来打字、绝不触发快捷键（例如密码里含 `dd`、`gg` 直接正常输入；仅 `Ctrl+F` 在搜索框内用于切搜索范围）；所有删除（删条目、删平台）都会弹确认框且默认焦点在“取消”上。删除某平台最后一条条目时同时清理空平台，确认文案会明确说明。`Esc` 在列表/详情等非输入焦点下收回所有揭示并清空待处理的 Vim 组合键序列；在搜索框内按 `Esc` 清空搜索词并把焦点交回条目表。`Ctrl+C` 在 TUI 主界面等价于安全收回掩码（不会弹二次确认退出）；`q`（非输入状态）或 `Ctrl+Q` 干净退出（退出码 `0`）。
 
@@ -444,23 +464,29 @@ Privacy-vault/
     storage.py                    # Vault 数据模型、0600 原子持久化、条目选择器解析
     service.py                    # 非交互纯业务层（无 input/print）与 VaultSession 并发/冲突管理
     passwords.py                  # secrets 密码生成器与 gen 交互流程
-    clipboard.py                  # xclip/xsel 封装与独立后台延时条件清理子进程
-    io.py                         # 终端 IO、原始模式读取、颜色检测、last_msg 状态高亮
+    clipboard.py                  # 剪贴板：Linux xclip/xsel + Windows Win32 ctypes 后端、独立后台延时条件清理子进程
+    io.py                         # 终端 IO、原始模式读取（Windows 无 termios 时降级为 readline）、颜色检测、last_msg 状态高亮
     importers.py                  # JSON/CSV/浏览器 CSV 导入导出与去重冲突引擎
     commands.py                   # --cli 菜单命令 handler (cmd_*)，部分复用 service
-    cli.py                        # COMMANDS 注册表、REPL、argparse、TTY 分流与 --migrate 入口
+    cli.py                        # COMMANDS 注册表、REPL、argparse、TTY 分流、--theme 与 --clipboard-clean 入口
     i18n.py                       # 中英文文案与启动语言检测（含全部 tui.* 文案）
     tui/                          # Textual 全屏 TUI（延迟导入，--cli 不依赖）
       __init__.py                 # 导出 run_tui 入口
-      app.py                      # VaultApp 主应用、全局快捷键、自动保存与冲突处理、轮询计时器
+      app.py                      # VaultApp 主应用、全局快捷键（含 F10 主题循环）、自动保存与冲突处理、轮询计时器
       main_screen.py              # 三栏工作台、搜索过滤、掩码详情、Standard/Vim 分发与窄屏适配
       forms.py                    # 所见即所得条目表单、密码生成器、平台管理、修改主密码弹窗
       io_wizard.py                # 导入暂存向导（Tab 路径补全、无密码预览、Ctrl+Y）与导出弹窗
-      modals.py                   # 基础模态框、确认框、详情弹窗、命令面板、外部修改三选弹窗
+      modals.py                   # 基础模态框、确认框、详情弹窗、命令面板、配色主题选择弹窗、外部修改三选弹窗
       lock.py                     # F9 锁屏覆盖层（后台 Scrypt 验证、3 次失败退出码 2）
       widgets.py                  # 掩码常量与自定义列表/表格辅助
-      keymaps.py                  # Standard/Vim 键位表、Footer 动作与 ui.json 键位偏好读写
-      theme.py                    # 集中 CSS 主题与响应式样式
+      keymaps.py                  # Standard/Vim 键位表、Footer 动作与快捷键元数据
+      prefs.py                    # 非秘密 UI 偏好读写：ui.json 路径（XDG / %APPDATA%）与原子合并写入
+      themes.py                   # 21 套 Textual 内置配色主题清单、循环顺序、偏好读写
+      theme.py                    # 集中 CSS 主题与响应式样式（全部走主题颜色变量）
+  packaging/
+    privacy-vault.spec            # PyInstaller 单文件 console exe 打包配置（Windows）
+  .github/workflows/
+    windows-build.yml             # Windows CI：跑全量测试 → 构建 PrivacyVault.exe → 上传 artifact / 发 Release
   tests/
     _legacy_fixture.py            # 测试专用 v1 加密夹具（原算法原样复制，仅测试用）
     test_vault.py                 # Vault/REPL 回归测试 + 全量测试聚合入口
@@ -471,8 +497,10 @@ Privacy-vault/
     test_passwords_and_fields.py  # 密码生成器、主密码 gen 流程与自定义 fields 编辑
     test_service.py               # service 纯业务层、VaultSession 外部修改阻断与回滚测试
     test_tui_app.py               # TUI 无头测试：三栏/响应式、双键位、掩码/剪贴板、搜索、命令面板、CLI 分流
+    test_themes.py                # 配色主题：21 套清单、持久化合并、F10 循环、选择弹窗预览/取消/应用、--theme 透传
     test_tui_forms.py             # TUI 表单、fields 校验、生成器回填、改主密码、F9 锁屏、弹窗尺寸边界测试
     test_tui_io.py                # TUI 导入预览无密码列、Ctrl+Y/Tab 补全、导出勾选与覆盖保护测试
+    test_windows_support.py       # Windows 兼容路径单测：Win32 剪贴板分发、冻结态 --clipboard-clean、APPDATA 路径、termios 降级
 ```
 
 ## 测试
@@ -500,6 +528,7 @@ Privacy-vault/
 - 导入 dry-run 后即使立即保存，磁盘与内存也绝无暂存数据泄漏；三种冲突模式与写盘失败回滚；CSV/JSON 导出权限 `0600` 与覆盖确认。
 - TUI 无头测试：三栏与窄/中屏布局切换、Standard/Vim 键位切换（含输入框聚焦时不误触快捷键）、固定 8 圆点掩码与临时揭示自动收回、剪贴板复制不泄露到屏幕、搜索不含密码明文、命令面板过滤不触发列表键、外部修改冲突三选处理、F9 锁屏不可绕过与 3 次失败退出码 `2`、改主密码后旧密码失效新密码可解密、导入预览表与截图 SVG 不含密码明文、导出强制勾选与禁止覆盖当前库自身。
 - 上述两种测试入口均在 **Python 3.12**（项目 `.venv`）与 **Python 3.14** 下全量跑通；TUI 依赖 `textual>=8.2.8,<9.0`。
+- 配色主题与 Windows 兼容：`tests/test_themes.py` 覆盖 21 套内置主题清单、`ui.json` 键位/主题合并持久化、`F10` 循环、命令面板打开主题选择弹窗的实时预览/`Esc` 还原/`Enter` 应用、`--theme` 透传；`tests/test_windows_support.py` 覆盖 Win32 剪贴板分发、冻结 exe 的 `--clipboard-clean` 子进程命令与无窗口标志、`%APPDATA%` 配置路径与无 `termios` 时的读菜单降级。Windows 兼容性由 `.github/workflows/windows-build.yml` 在 `windows-latest` 上跑全量测试验证。
 
 ## 开发说明：新增菜单项与界面分层
 
@@ -542,7 +571,7 @@ COMMANDS: list[Command] = [
 3. **X11 剪贴板共享窗口**：在 X11 下，剪贴板内容对其他运行中的 X11 客户端是**可读**的。选择复制到剪贴板后，虽然有 30 秒条件自动清除，但在这 30 秒内任何同机 X11 程序理论上都能读到该密码；且自动清除只在“剪贴板内容未被覆盖”时执行。请勿在粘贴到目标密码框之前复制其他内容。
 4. **明文导出文件**：JSON / CSV 导出（无论是 TUI 强制勾选知情后导出还是 `--cli` 导出）与浏览器导出的 CSV 都是明文（虽然文件权限已加固为 `0600`）。用完请及时安全删除，切勿同步到公共云盘或提交到 Git。
 5. **忘记主密码不可恢复**：本工具没有任何后门或找回机制。请像保管 SSH 私钥一样保管 `.vault` 密文备份，并把主密码记在可靠的离线位置。
-6. **手动锁屏与自动锁定边界**：支持 `F9` 手动锁屏（需重输主密码解锁，连续错 3 次退出码 `2`），但**锁屏不会销毁内存中的解密密钥**，只遮挡界面与收回临时揭示；本工具**不提供空闲自动锁定**（长时间离开请按 `F9` 锁屏或 `Ctrl+Q` 退出），不提供云同步，不生成 TOTP 动态验证码，数据模型中也未预留相关专用字段。TUI 的 `ui.json` 只保存非秘密键位名（`standard`/`vim`），不含任何秘密信息。
+6. **手动锁屏与自动锁定边界**：支持 `F9` 手动锁屏（需重输主密码解锁，连续错 3 次退出码 `2`），但**锁屏不会销毁内存中的解密密钥**，只遮挡界面与收回临时揭示；本工具**不提供空闲自动锁定**（长时间离开请按 `F9` 锁屏或 `Ctrl+Q` 退出），不提供云同步，不生成 TOTP 动态验证码，数据模型中也未预留相关专用字段。TUI 的 `ui.json` 只保存非秘密的键位名（`standard`/`vim`）与配色主题名（Textual 内置主题名），不含任何秘密信息。
 
 ## 备份建议
 

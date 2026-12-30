@@ -1,0 +1,2 @@
+# Pinned build-only dependency for reproducible Windows exe builds (CI + local).
+pyinstaller==6.22.3

@@ -25,6 +25,7 @@ from .commands import (
     cmd_update_entry,
 )
 from .constants import (
+    APP_VERSION,
     DEFAULT_VAULT_NAME,
     EXIT_BANNER,
     LEGACY_VERSION,
@@ -386,6 +387,54 @@ def _maybe_run_clipboard_cleaner(argv: list[str] | None) -> int | None:
     return 0 if run_cleaner(seconds, expected) else 1
 
 
+def _run_self_test() -> int:
+    """Offline environment/bundle self-test (never touches any vault file).
+
+    Verifies that cryptography and the full Textual TUI are importable and
+    functional (important for the frozen Windows exe), then prints OK.
+    """
+    lines: list[str] = []
+    try:
+        import platform
+
+        lines.append(f"python: {platform.python_version()}")
+
+        import cryptography
+
+        lines.append(f"cryptography: {getattr(cryptography, '__version__', 'unknown')}")
+
+        from .constants import KEY_LEN
+        from .crypto import decrypt_from_bytes, encrypt_to_bytes
+
+        key = b"\x2a" * KEY_LEN
+        payload = b"privacy-vault-self-test"
+        blob = encrypt_to_bytes(key, payload)
+        if decrypt_from_bytes(key, blob) != payload:
+            raise RuntimeError("crypto roundtrip mismatch")
+        lines.append("crypto: AES-256-GCM roundtrip OK")
+
+        import textual
+
+        lines.append(f"textual: {getattr(textual, '__version__', 'unknown')}")
+        from .tui import modals as _tui_modals  # noqa: F401
+        from .tui.app import VaultApp as _VaultApp  # noqa: F401
+        from .tui.themes import DEFAULT_THEME, available_themes
+
+        themes = available_themes()
+        if DEFAULT_THEME not in themes or len(themes) != 21:
+            raise RuntimeError(f"unexpected theme registry: {len(themes)} themes")
+        lines.append(f"tui: OK ({len(themes)} themes)")
+    except Exception as exc:  # noqa: BLE001 - self-test must report any failure
+        for line in lines:
+            print(line)
+        print(f"SELF-TEST FAILED: {type(exc).__name__}: {exc}")
+        return 1
+    for line in lines:
+        print(line)
+    print("OK")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     _configure_std_streams()
     cleaner_rc = _maybe_run_clipboard_cleaner(argv)
@@ -404,6 +453,12 @@ def main(argv: list[str] | None = None) -> int:
         epilog=epilog,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
+    parser.add_argument("--version", action="version", version=f"Privacy Vault {APP_VERSION}")
+    parser.add_argument(
+        "--self-test",
+        action="store_true",
+        help="run an offline self-test (crypto + TUI imports) and exit without touching any vault",
+    )
     parser.add_argument("--vault", help="path to vault file (overrides VAULT_PATH and ~/.vault)")
     parser.add_argument("--migrate", action="store_true", help="explicitly migrate a v1 vault to v2 (never run implicitly)")
     parser.add_argument("--lang", choices=list(SUPPORTED_LANGS), default=None, help="startup language override (zh/en)")
@@ -417,6 +472,8 @@ def main(argv: list[str] | None = None) -> int:
         help="initial TUI color theme (a built-in Textual theme name, e.g. dracula, nord, textual-light; ignored with --cli)",
     )
     args = parser.parse_args(argv)
+    if args.self_test:
+        return _run_self_test()
     if args.cli and args.tui:
         parser.error("--cli and --tui are mutually exclusive")
 

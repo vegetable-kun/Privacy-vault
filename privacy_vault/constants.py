@@ -1,7 +1,8 @@
 """Format, KDF and security policy constants."""
 
+APP_VERSION = "1.1.0"  # user-facing program version (--version / exe metadata)
 MAGIC = b"VLT1"
-VERSION = 2
+VERSION = 2  # vault file format version
 LEGACY_VERSION = 1
 
 # Key derivation identifiers stored in the file header.

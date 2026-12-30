@@ -26,6 +26,7 @@ from privacy_vault import cli  # noqa: E402
 from privacy_vault import clipboard as cb  # noqa: E402
 from privacy_vault import commands as c  # noqa: E402
 from privacy_vault import storage as st  # noqa: E402
+from privacy_vault.constants import APP_VERSION  # noqa: E402
 from privacy_vault.i18n import detect_startup_lang  # noqa: E402
 from privacy_vault.io import IO  # noqa: E402
 from privacy_vault.storage import find_entry_result, load_vault  # noqa: E402
@@ -455,6 +456,39 @@ class CliStartupAndPasswordTests(BaseTemp):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as ctx2:
             cli.main(["--init"])
         self.assertEqual(ctx2.exception.code, 2)
+
+    def test_version_flag_prints_app_version(self) -> None:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as ctx:
+            cli.main(["--version"])
+        self.assertEqual(ctx.exception.code, 0)
+        self.assertEqual(out.getvalue().strip(), f"Privacy Vault {APP_VERSION}")
+
+    def test_self_test_returns_ok_without_touching_vault_or_prompting(self) -> None:
+        out = io.StringIO()
+        missing = self.dir / "does-not-exist.vault"
+        with mock.patch.dict(os.environ, {"VAULT_PATH": str(missing)}), \
+             mock.patch("getpass.getpass", side_effect=AssertionError("must not prompt")), \
+             mock.patch("builtins.input", side_effect=AssertionError("must not prompt")), \
+             contextlib.redirect_stdout(out):
+            rc = cli.main(["--self-test"])
+        self.assertEqual(rc, 0)
+        text = out.getvalue()
+        lines = [ln for ln in text.splitlines() if ln.strip()]
+        self.assertEqual(lines[-1], "OK")
+        self.assertTrue(any("crypto" in ln for ln in lines))
+        self.assertTrue(any("tui" in ln for ln in lines))
+        self.assertNotIn("SELF-TEST FAILED", text)
+        self.assertFalse(missing.exists())
+
+    def test_self_test_failure_prints_reason_and_returns_1(self) -> None:
+        out = io.StringIO()
+        with mock.patch("privacy_vault.crypto.encrypt_to_bytes", side_effect=RuntimeError("boom")), \
+             contextlib.redirect_stdout(out):
+            rc = cli.main(["--self-test"])
+        self.assertEqual(rc, 1)
+        self.assertIn("SELF-TEST FAILED", out.getvalue())
+        self.assertIn("boom", out.getvalue())
 
     def test_default_path_env_priority(self) -> None:
         target = self.dir / "env.vault"

@@ -18,7 +18,7 @@ THEME_PREF_KEY = "theme"
 
 
 def available_themes() -> list[str]:
-    """Return all selectable theme names in display/cycle order.
+    """Return all selectable theme names in display order.
 
     ``textual-dark`` first, then ``textual-light``, then the remaining
     non-ANSI themes alphabetically, and finally the two terminal-palette
@@ -53,12 +53,3 @@ def save_theme_pref(name: str) -> None:
     """Persist a valid theme name to ui.json (other preferences preserved)."""
     if is_valid_theme(name):
         set_ui_pref(THEME_PREF_KEY, name)
-
-
-def next_theme(current: str) -> str:
-    """Return the next theme in cycle order (wraps; unknown -> default)."""
-    try:
-        idx = THEME_ORDER.index(current)
-    except ValueError:
-        return DEFAULT_THEME
-    return THEME_ORDER[(idx + 1) % len(THEME_ORDER)]

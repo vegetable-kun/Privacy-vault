@@ -1,4 +1,4 @@
-"""Tests for TUI color themes: registry, persistence, F10 cycle, picker, palette, CLI --theme."""
+"""Tests for TUI color themes: registry, persistence, F10 picker, palette, CLI --theme."""
 from __future__ import annotations
 
 import contextlib
@@ -30,7 +30,6 @@ from privacy_vault.tui.themes import (  # noqa: E402
     THEME_ORDER,
     available_themes,
     load_theme_pref,
-    next_theme,
     save_theme_pref,
 )
 
@@ -53,12 +52,6 @@ class ThemeRegistryTests(unittest.TestCase):
         self.assertEqual(set(themes[-2:]), {"ansi-dark", "ansi-light"})
         self.assertEqual(THEME_ORDER, tuple(themes))
 
-    def test_next_theme_cycles_and_unknown_falls_back(self) -> None:
-        themes = available_themes()
-        for i, name in enumerate(themes):
-            self.assertEqual(next_theme(name), themes[(i + 1) % len(themes)])
-        self.assertEqual(next_theme("not-a-theme"), DEFAULT_THEME)
-
     def test_pref_roundtrip_and_invalid_fallback(self) -> None:
         with tempfile.TemporaryDirectory() as d:
             with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": d}):
@@ -75,7 +68,7 @@ class ThemeRegistryTests(unittest.TestCase):
 
 
 class ThemeTuiTests(TuiTestBase):
-    async def test_default_theme_and_f10_cycles_persists_merges_with_keymap(self) -> None:
+    async def test_f10_opens_picker_enter_persists_merges_with_keymap(self) -> None:
         v = self.make_vault()
         app = VaultApp(
             v,
@@ -85,6 +78,7 @@ class ThemeTuiTests(TuiTestBase):
             persist_theme=True,
             sleep_fn=lambda _s: None,
         )
+        themes = available_themes()
         async with app.run_test(size=(120, 32)) as pilot:
             await self.settle(pilot)
             self.assertEqual(app.theme, "textual-dark")
@@ -96,28 +90,76 @@ class ThemeTuiTests(TuiTestBase):
             self.assertEqual(app.keymap_mode, "vim")
             self.assertEqual(json.loads(keymap_config_path().read_text("utf-8")), {"keymap": "vim"})
 
-            # F10 cycles to the next theme and persists it WITHOUT clobbering keymap.
-            expected_next = next_theme("textual-dark")
+            # F10 opens the picker instead of cycling; nothing changes until a choice is made.
             await pilot.press("f10")
+            await self.settle(pilot, 4)
+            self.assertIsInstance(app.screen, modals.ThemePickerModal)
+            self.assertEqual(app.theme, "textual-dark")
+            self.assertEqual(json.loads(keymap_config_path().read_text("utf-8")), {"keymap": "vim"})
+
+            # Highlighting another theme only previews it (still not persisted).
+            await pilot.press("down")
             await self.settle(pilot, 2)
-            self.assertEqual(app.theme, expected_next)
-            self.assertEqual(app.current_theme.name, expected_next)
-            self.assertIn(expected_next, app.status_msg)
+            self.assertEqual(app.theme, themes[1])
+            self.assertEqual(json.loads(keymap_config_path().read_text("utf-8")), {"keymap": "vim"})
+
+            # Enter applies and persists WITHOUT clobbering keymap.
+            await pilot.press("enter")
+            await self.settle(pilot, 4)
+            self.assertIs(app.screen, app.main_screen)
+            self.assertEqual(app.theme, themes[1])
+            self.assertEqual(app.current_theme.name, themes[1])
+            self.assertIn(themes[1], app.status_msg)
             cfg = keymap_config_path()
             self.assertTrue(str(cfg).startswith(str(self.dir)))
             self.assertEqual(
                 json.loads(cfg.read_text("utf-8")),
-                {"keymap": "vim", "theme": expected_next},
+                {"keymap": "vim", "theme": themes[1]},
             )
             if os.name != "nt":
                 self.assertEqual(stat.S_IMODE(cfg.stat().st_mode), 0o600)
-            self.assertEqual(load_theme_pref(), expected_next)
+            self.assertEqual(load_theme_pref(), themes[1])
 
             # Next restart picks up the persisted theme.
             app2 = VaultApp(v, keymap_mode="standard", persist_keymap=False, sleep_fn=lambda _s: None)
             async with app2.run_test(size=(120, 32)) as pilot2:
                 await self.settle(pilot2)
-                self.assertEqual(app2.theme, expected_next)
+                self.assertEqual(app2.theme, themes[1])
+
+    async def test_f10_picker_escape_reverts_and_f10_ignored_while_picker_open(self) -> None:
+        v = self.make_vault()
+        app = self.make_app(v)
+        themes = available_themes()
+        async with app.run_test(size=(120, 32)) as pilot:
+            await self.settle(pilot)
+            ms = app.main_screen
+            assert ms is not None
+
+            await pilot.press("f10")
+            await self.settle(pilot, 4)
+            self.assertIsInstance(app.screen, modals.ThemePickerModal)
+            picker = app.screen
+            theme_list = picker.query_one("#theme-list", ListView)
+            self.assertEqual(theme_list.index, 0)
+
+            # Down -> live preview only; F10 while picker is open is ignored.
+            await pilot.press("down")
+            await self.settle(pilot, 2)
+            self.assertEqual(theme_list.index, 1)
+            self.assertEqual(app.theme, themes[1])
+            self.assertEqual(app.current_theme.name, themes[1])
+            self.assertFalse(keymap_config_path().exists())
+            await pilot.press("f10")
+            await self.settle(pilot, 2)
+            self.assertIs(app.screen, picker)
+            self.assertEqual(theme_list.index, 1)
+
+            # Escape reverts the preview, returns to the main screen, persists nothing.
+            await pilot.press("escape")
+            await self.settle(pilot, 4)
+            self.assertIs(app.screen, ms)
+            self.assertEqual(app.theme, "textual-dark")
+            self.assertFalse(keymap_config_path().exists())
 
     async def test_theme_picker_live_preview_escape_reverts_enter_applies(self) -> None:
         v = self.make_vault()

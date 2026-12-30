@@ -16,6 +16,7 @@ if str(ROOT) not in sys.path:
 from privacy_vault import clipboard as cb  # noqa: E402
 from privacy_vault import cli  # noqa: E402
 from privacy_vault import io as io_mod  # noqa: E402
+from privacy_vault.constants import APP_VERSION  # noqa: E402
 from privacy_vault.tui import prefs  # noqa: E402
 
 
@@ -134,6 +135,43 @@ class IoFallbackTests(unittest.TestCase):
         with mock.patch.object(io_mod, "termios", None), mock.patch.object(io_mod, "tty", None), \
              mock.patch.object(sys, "stdin", std_io.StringIO("1q\n")):
             self.assertEqual(io_mod.IO().read_menu_choice(), "1q")
+
+
+class PackagingAssetTests(unittest.TestCase):
+    def test_windows_version_resource_matches_app_version(self) -> None:
+        version_file = ROOT / "packaging" / "version_info.txt"
+        self.assertTrue(version_file.is_file())
+        text = version_file.read_text(encoding="utf-8")
+        major, minor, patch = (int(part) for part in APP_VERSION.split("."))
+        self.assertIn(f"filevers=({major}, {minor}, {patch}, 0)", text)
+        self.assertIn(f"prodvers=({major}, {minor}, {patch}, 0)", text)
+        self.assertIn(f"u'{APP_VERSION}'", text)
+        self.assertIn("u'Privacy Vault'", text)
+        self.assertIn("u'PrivacyVault.exe'", text)
+
+    def test_windows_icon_exists_and_is_multi_size_ico(self) -> None:
+        icon = ROOT / "packaging" / "privacy-vault.ico"
+        self.assertTrue(icon.is_file())
+        blob = icon.read_bytes()
+        self.assertGreater(len(blob), 1024)
+        self.assertEqual(blob[:4], b"\x00\x00\x01\x00")  # ICO header
+        count = int.from_bytes(blob[4:6], "little")
+        self.assertGreaterEqual(count, 5)
+        sizes = set()
+        for i in range(count):
+            entry = blob[6 + i * 16 : 6 + (i + 1) * 16]
+            self.assertEqual(len(entry), 16)
+            w = entry[0] or 256  # 0 encodes 256 px
+            sizes.add(w)
+        self.assertTrue({16, 32, 48, 256}.issubset(sizes), sizes)
+        self.assertTrue((ROOT / "packaging" / "icon.png").is_file())
+
+    def test_spec_and_build_requirements_reference_assets(self) -> None:
+        spec = (ROOT / "packaging" / "privacy-vault.spec").read_text(encoding="utf-8")
+        self.assertIn("privacy-vault.ico", spec)
+        self.assertIn("version_info.txt", spec)
+        req = (ROOT / "requirements-build.txt").read_text(encoding="utf-8")
+        self.assertRegex(req, r"(?im)^pyinstaller==\d+(\.\d+)+")
 
 
 if __name__ == "__main__":

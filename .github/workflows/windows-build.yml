@@ -8,7 +8,11 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-windows:
@@ -16,17 +20,21 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-build.txt
 
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt pyinstaller
+          python -m pip install -r requirements.txt -r requirements-build.txt
 
       - name: Run test suite (Windows)
         run: python -m unittest discover -s tests -v
@@ -37,18 +45,45 @@ jobs:
       - name: Smoke test exe
         shell: pwsh
         run: |
+          .\dist\PrivacyVault.exe --version
+          if ($LASTEXITCODE -ne 0) { throw "PrivacyVault.exe --version failed ($LASTEXITCODE)" }
           .\dist\PrivacyVault.exe --help
           if ($LASTEXITCODE -ne 0) { throw "PrivacyVault.exe --help failed ($LASTEXITCODE)" }
+          .\dist\PrivacyVault.exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw "PrivacyVault.exe --self-test failed ($LASTEXITCODE)" }
+
+      - name: Generate SHA256 checksum
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash .\dist\PrivacyVault.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  PrivacyVault.exe" | Set-Content -Path .\dist\SHA256SUMS.txt -Encoding ascii
+          Get-Content .\dist\SHA256SUMS.txt
 
       - name: Upload exe artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: PrivacyVault-windows-x64
-          path: dist/PrivacyVault.exe
+          path: |
+            dist/PrivacyVault.exe
+            dist/SHA256SUMS.txt
           if-no-files-found: error
 
-      - name: Attach exe to GitHub Release (version tags)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build-windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download exe artifact
+        uses: actions/download-artifact@v8
         with:
-          files: dist/PrivacyVault.exe
+          name: PrivacyVault-windows-x64
+          path: dist
+
+      - name: Attach exe and checksum to GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          files: |
+            dist/PrivacyVault.exe
+            dist/SHA256SUMS.txt

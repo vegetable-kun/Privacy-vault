@@ -347,7 +347,12 @@ class MasterPasswordAndLockTests(TuiTestBase):
             mp.query_one("#mp-new", Input).value = "brand-new-master"
             mp.query_one("#mp-confirm", Input).value = "brand-new-master"
             mp.query_one("#btn-mp-ok", Button).press()
-            ok_wait = await wait_until(lambda: mp._busy is False)
+            # Let Button.Pressed reach _submit, then wait for the background worker
+            # to finish and show the error (do not predicate on `_busy is False` alone:
+            # it is already False before the queued press message is dispatched).
+            ok_wait = await wait_until(
+                lambda: mp._busy is False and bool(str(mp.query_one("#mp-error", Static).render()).strip())
+            )
             self.assertTrue(ok_wait)
             await self.settle(pilot, 2)
             self.assertIs(app.screen, mp)

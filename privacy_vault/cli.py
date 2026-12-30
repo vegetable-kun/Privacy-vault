@@ -343,6 +343,27 @@ def _post_unlock_interface(vault: Vault, args: argparse.Namespace, lang: str) ->
     return 0
 
 
+def _configure_std_streams() -> None:
+    """Make stdio UTF-8 safe for Chinese UI text on Windows.
+
+    Real Windows consoles already use UTF-8 (WindowsConsoleIO) and are left
+    untouched; redirected/piped output falls back to the ANSI codepage (e.g.
+    cp1252/cp936) and would raise UnicodeEncodeError, so reconfigure it to
+    UTF-8 with replacement instead of crashing.
+    """
+    for name in ("stdout", "stderr"):
+        stream = getattr(sys, name, None)
+        if stream is None or not hasattr(stream, "reconfigure"):
+            continue
+        enc = (getattr(stream, "encoding", "") or "").lower().replace("-", "").replace("_", "")
+        if enc == "utf8":
+            continue
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (OSError, ValueError, AttributeError):
+            pass
+
+
 def _maybe_run_clipboard_cleaner(argv: list[str] | None) -> int | None:
     """Hidden ``--clipboard-clean SECONDS`` entry used by the frozen exe cleaner.
 
@@ -366,6 +387,7 @@ def _maybe_run_clipboard_cleaner(argv: list[str] | None) -> int | None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    _configure_std_streams()
     cleaner_rc = _maybe_run_clipboard_cleaner(argv)
     if cleaner_rc is not None:
         return cleaner_rc

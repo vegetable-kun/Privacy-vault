@@ -24,6 +24,15 @@ from privacy_vault import migration as m  # noqa: E402
 from privacy_vault import storage as s  # noqa: E402
 import _legacy_fixture as fx  # noqa: E402
 
+# GitHub Actions Windows runners pipe stdout using the ANSI code page (cp1252);
+# migration CLI tests print Chinese text directly, so switch stdio to UTF-8.
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except (OSError, ValueError, AttributeError):
+            pass
+
 
 def _sample_plaintext() -> bytes:
     obj = {

@@ -101,6 +101,28 @@ class WindowsConfigPathTests(unittest.TestCase):
             self.assertEqual(p, Path(d) / "privacy-vault" / "ui.json")
 
 
+class StdStreamEncodingTests(unittest.TestCase):
+    def test_cp1252_stdout_is_reconfigured_to_utf8_for_chinese_text(self) -> None:
+        raw = std_io.BytesIO()
+        stream = std_io.TextIOWrapper(raw, encoding="cp1252")
+        with mock.patch.object(sys, "stdout", stream):
+            cli._configure_std_streams()
+            self.assertEqual(stream.encoding.lower().replace("-", "").replace("_", ""), "utf8")
+            stream.write("中文")
+            stream.flush()
+        self.assertIn("中文".encode("utf-8"), raw.getvalue())
+
+    def test_utf8_stdout_is_left_untouched(self) -> None:
+        class Utf8Stream:
+            encoding = "utf-8"
+
+            def reconfigure(self, **_kw):
+                raise AssertionError("utf-8 stream must not be reconfigured")
+
+        with mock.patch.object(sys, "stdout", Utf8Stream()):
+            cli._configure_std_streams()
+
+
 class IoFallbackTests(unittest.TestCase):
     def test_read_menu_choice_line_fallback_without_termios(self) -> None:
         with mock.patch.object(io_mod, "termios", None), mock.patch.object(io_mod, "tty", None), \

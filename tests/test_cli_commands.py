@@ -30,6 +30,15 @@ from privacy_vault.i18n import detect_startup_lang  # noqa: E402
 from privacy_vault.io import IO  # noqa: E402
 from privacy_vault.storage import find_entry_result, load_vault  # noqa: E402
 
+# GitHub Actions Windows runners pipe stdout using the ANSI code page (cp1252);
+# this suite prints Chinese UI text directly, so switch captured stdio to UTF-8.
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except (OSError, ValueError, AttributeError):
+            pass
+
 NO_SLEEP = lambda _: None  # noqa: E731
 
 
@@ -451,7 +460,13 @@ class CliStartupAndPasswordTests(BaseTemp):
         target = self.dir / "env.vault"
         with mock.patch.dict(os.environ, {"VAULT_PATH": str(target)}, clear=True):
             self.assertEqual(cli._default_vault_path(), target)
-        with mock.patch.dict(os.environ, {}, clear=True):
+        # On Windows Path.home() needs USERPROFILE (or HOMEDRIVE+HOMEPATH) to exist.
+        keep = {
+            k: os.environ[k]
+            for k in ("USERPROFILE", "HOMEDRIVE", "HOMEPATH", "SYSTEMROOT")
+            if k in os.environ
+        }
+        with mock.patch.dict(os.environ, keep, clear=True):
             self.assertEqual(cli._default_vault_path(), Path.home() / ".vault")
 
     def test_first_time_init_enters_repl_and_saves_0600(self) -> None:

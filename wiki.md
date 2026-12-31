@@ -2,9 +2,9 @@
 
 > **用途**：给接手本仓库的下一位 LLM / 工程师快速、准确了解项目技术栈、模块架构、测试体系、Windows 打包以及 GitHub Actions / CI/CD 全流程。
 >
-> **核对基线**：`main` 分支提交 `f801a05d5ffa30aabba02a851ecfa3373850ee8e`（v1.2.0，合并 PR #4 后的提交）。截至 2026-12-31 已核实：PR #3、PR #4 均已合并；GitHub Releases 已存在 `v1.0.0`、`v1.1.0`、`v1.2.0`；`v1.2.0` 由合并到 `main` 后的 CI 自动创建。仓库地址：<https://github.com/vegetable-kun/Privacy-vault>。
+> **核对基线**：`main` 分支提交 `763a2a4`（v1.2.0 已发布，PR #3、PR #4 均已合并）。截至 2026-12-31 已核实：GitHub Releases 已存在 `v1.0.0`、`v1.1.0`、`v1.2.0`，其中 `v1.2.0` 由合并到 `main` 后的 CI 自动创建。当前 PR 分支把 `APP_VERSION` 与 `packaging/version_info.txt` 升至 `1.2.1`，合并后将由自动 release job 创建 `v1.2.1`。仓库地址：<https://github.com/vegetable-kun/Privacy-vault>。
 >
-> **权威来源顺序**：代码与 `.github/workflows/windows-build.yml` > `README.md`（面向用户的完整说明）> 本文档。修改代码后请同步更新本文相关章节。
+> **权威来源顺序**：代码与 `.github/workflows/windows-build.yml` > `README.md`（面向新用户的简洁主页）> 本文档。修改代码后请同步更新本文相关章节。
 >
 > **安全红线（必须遵守）**：
 > - 仓库根目录可能存放真实密码库 `.vault`、迁移备份 `vault-v1-backup-*.vault` 等。**严禁读取、打印、复制、提交任何 `.vault` / `*.vault` 文件或其中的密钥/密文内容**；它们已被 `.gitignore` 忽略。
@@ -136,6 +136,21 @@ Privacy-vault/
 - **慢操作**：TUI 中 Scrypt 密钥派生（改主密码/锁屏验证）、导入文件解析等放入后台线程（`asyncio.to_thread` / worker），避免冻结 UI；表单用 `_busy` 防重复提交。
 - **TUI 模态框**：`BaseModal` 子类，显式 Esc 取消；`ConfirmModal` 默认焦点是“取消”；弹窗不通过则 `app.is_main_active` 为假（全局快捷键/命令面板在主界面不可用时不响应）。
 - **渲染安全**：用户可控文本（密码、路径、标题、用户名、字段名）用 `PlainStatic` / `PlainLabel`，绝不走 Rich markup 解析，防止 `[` 注入/误解析。
+- **新增菜单项（从 README 开发说明迁入）**：菜单项集中在 `privacy_vault/cli.py` 的 `COMMANDS` 注册表声明：
+  ```python
+  COMMANDS: list[Command] = [
+      Command("menu.list_platforms", cmd_list_platforms),
+      Command("menu.show_platform", cmd_show_platform, pre_arg=lambda: None),
+      # ...
+      Command("menu.lang", cmd_language, fmt={"lang": lambda v: v.lang}),
+  ]
+  ```
+  - `label_key`：i18n 键，必须同时存在于 `STRINGS["en"]` 与 `STRINGS["zh"]`（测试强制校验完整性及菜单标签唯一性）。
+  - `handler`：签名为 `(io, vault)` 或 `(io, vault, pre_arg)`。
+  - `fmt`：模板占位符到 `vault -> value` 函数的映射（如语言项显示当前语言）。
+  - `pre_arg`：传给 handler 第三个参数的取值器（默认 `None` 表示在命令内部询问用户）。
+  - 退出项固定为 `0`（`menu.quit`），由 `_print_menu` / `run_repl` 单独处理，不放进 `COMMANDS`，因此菜单编号保持 `1)` 到 `11)`。
+- **界面层职责**：行式界面负责 `input`/`yes`/`gen` 提示与打印；TUI 负责模态框交互、把慢操作（Scrypt、导入解析等）放到后台线程、掩码与剪贴板；TUI 文案统一在 `i18n.py` 的 `tui.*` 命名空间，测试会扫描 `privacy_vault/tui/*.py` 的 `tui.*` 字面量并校验中英键集合一致。
 - **事务与外改保护 `VaultSession`**：
   - `threading.RLock` 串行化写操作；
   - `baseline` 为 `(st_mtime_ns, st_size)`；
@@ -290,6 +305,18 @@ Privacy-vault/
 - 无 `termios`（Windows）或非 TTY：`_read_menu_choice_line()` 逐行 `readline` 回退；EOF 返回 `"q"`。
 - `IO.println` 立即打印且不触碰 `last_msg`；`set_status` 暂存状态、`flush_last_highlighted` 下轮以金色打印一次（仅 TTY 且未设 `NO_COLOR` 时着色）；`paint_kv` key 青色/value 金色。
 
+#### 行式交互约定与菜单细节（从 README 迁入）
+
+- **退出与中断**：输入 `0`、`q`、`quit` 并回车（或缓冲为空时直接按 `q`）才退出并自动保存；主菜单空回车不退出，只重印菜单；原始模式下输入数字后再按 `q` 不会误退（响铃忽略）；管道/重定向 EOF 会干净保存退出；Ctrl+C 第一次警告、第二次才保存退出。
+- **打印与颜色**：普通 `println` 只原样打印一次，不写入 `last_msg`，报错/警告/查询结果不会在下一轮被重复打印或误染成成功状态；只有显式 `set_status(...)` 的操作成功反馈会在下一轮菜单上方以金色显示一次；ANSI 颜色仅在 stdout 为 TTY 且未设置 `NO_COLOR` 时启用，重定向时为纯文本，开启时 `paint_kv` 键名青色、值金色。
+- **选择器优先级**：平台列表、条目列表与平台序号均从 `1` 开始；条目选择按“完整 `id` 精确匹配 → `id` 前缀（长度 ≥ 4，列表显示 8 位短 id）→ 1-based 纯数字序号（`0` 不会误选）→ `username` 不区分大小写子串”解析，任一步多命中都列候选序号与 id 前缀，不擅自选第一条。
+- **`3) 新增条目`**：输入平台名（不存在时询问是否创建；平台名不得含 `/`、`\`、`..`、不以 `.` 开头、最长 64 字符）与账号（不能为空）；密码提示可直接输入，或输入 `gen` 打开生成器；可选字段子菜单回车或 `0` 结束保存：`1=标题 2=网址 3=API_KEY 4=标签（英文逗号分隔） 5=备注 6=自定义字段(key=value) 7=删除自定义字段`。自定义字段按第一个 `=` 分隔，键名去空格非空、不含 `=`、≤ 64 字符，值可包含 `=`；`api_key` 设为空自动从 `fields` 移除；删除字段支持字段名或 1 起始序号。
+- **`4) 修改条目`**：选择平台与条目后进入子菜单（回车或 `0` 结束保存）：`1=账号 2=密码 3=标题 4=网址 5=API_KEY 6=标签 7=备注 8=添加/修改自定义字段(key=value) 9=删除自定义字段`。统一语义：**留空（直接回车）= 保留原值**；**输入 `-` = 清空**（字符串清空为 `""`，tags 清空为 `[]`，`api_key` 从 fields 删除）；账号不能为空，输入 `-` 会提示并保留原值；密码项同样支持输入 `gen`。
+- **行式密码生成器（`gen`）**：随机源为标准库 `secrets`（CSPRNG）并用 `secrets.SystemRandom().shuffle` 打乱位置；长度直接回车默认 `20`，可输入 `8..128`；字符集三选一（回车默认 `1`）：`1` 小写+大写+数字+标点（四类各至少 1 个）、`2` 小写+大写+数字（无符号）、`3` 纯字母（无数字无符号）。生成后展示候选并询问：`y`/`yes` 采用，`r` 用同参数重新生成，其他任意输入返回手动输入；用于主密码且长度 8–11 位时采用仍会打印强度警告。
+- **`6) 获取密钥`**：选条目后子选项 `1) 打印到终端 2) 复制到剪贴板（30 秒后自动清除） 0) 返回`（`0` 或空回车直接返回，不展示秘密）。选 `1` 打印账号、密码与自定义字段并只提示“已打印到屏幕。可按 Ctrl+L 清屏；注意终端滚屏历史仍可能保留记录”，不自动清屏、不触碰剪贴板，也不触发金色高亮。选 `2` 时密码为空则提示未复制；Linux 优先 `xclip -selection clipboard`，否则 `xsel --clipboard --input`，密码经 `subprocess.run(input=bytes)` 的 stdin 传入，绝不进 argv 或 shell；复制成功后启动独立子进程 `python -m privacy_vault.clipboard --clean 30`（非阻塞，stdin 传期望密串），30 秒后仅当剪贴板仍逐字节等于该密码才清空；缺少 `xclip`/`xsel` 或复制失败只提示失败，绝不打印密码兜底；复制成功但清理子进程启动失败时会明确提示需手动清空剪贴板。
+- **`7) 搜索`**：对关键字做不区分大小写的子串搜索（非正则、非拼写纠错），范围包含平台名、账号、标题、网址、备注、标签及 `fields` 的所有键和值；空词或无命中只给普通提示，不触发金色高亮。
+- **行式导入/导出菜单**：`10) 导入/导出` 子菜单为 `a` 导出 JSON、`b` 导出 CSV、`c` 导入 JSON、`d` 导入 CSV、`f` 从浏览器 CSV 导入。导出默认 `~/vault-export-YYYYMMDD-HHMMSS.json/.csv`，已存在时询问覆盖（仅 `y`/`yes` 才覆盖），写入前给明文警告，JSON/CSV 都走 `atomic_write` 且 0600。CSV 列顺序 `platform, username, password, title, url, tags, notes, fields`，`tags` 用 `;` 分隔，`fields` 列为 JSON 对象字符串；导入时 `fields` 先尝试 `json.loads`（必须得到对象），失败回退旧版 `k=v;k2=v2` 分号格式，`tags` 优先 JSON 数组字符串否则按 `;` 分割。导入统一走“纯暂存解析 → 自动 dry-run 摘要（新增 X / 跳过完全重复 Y / 密码冲突 Z / 非法 W 行）→ 仅当 Z>0 询问一次冲突策略（`1` 跳过冲突默认、非法输入回落跳过；`2` 用导入项覆盖旧密码，保留旧条目 `id`/`created_at`/tags/notes/fields 等仅更新 `password` 与 `updated_at`，同批同三元组多行以最后一条密码为准；`3` 新旧都保留，冲突项分配新 UUID 追加）→ 只有字面量 `yes` 才提交（其他输入/空回车/EOF 均零改动取消）→ 深拷贝应用并单次 `save_vault`，写盘异常回滚内存快照”。若没有新增也没有冲突，提示无新增并直接结束，不询问确认。
+
 ### 5.3 退出码速查
 
 | 场景 | 退出码 |
@@ -406,6 +433,11 @@ Privacy-vault/
   - 每条按 URL host 推导平台名（`_platform_name_from_url`），`notes = "imported from <browser>"`，title 取 `name`（如存在），空 url/username 或非法平台名计入 skipped；
   - 不匹配表头抛 `UnknownBrowserCsvError`（service 层转 `ServiceError("service.browser_unknown")`）。
 - **暂存隔离**：解析/预览阶段绝不修改 `vault.data`；TUI 预览表不含密码列；行式导入需 `yes` 确认（`run_staged_import`）。
+- **浏览器导出步骤（从 README 迁入）**：
+  - Firefox：地址栏输入 `about:logins` → 右上角 `⋯` → “导出登录信息…”；
+  - Chrome：地址栏输入 `chrome://settings/passwords` → 右上角 `⋯` → “导出密码…”；
+  - Edge：地址栏输入 `edge://settings/passwords` → 右上角 `⋯` → “导出密码…”。
+  - 程序不会直接读取浏览器加密内部数据库（`logins.json` / `Login Data`），也不处理 DPAPI / NSS 密钥；浏览器导出的 CSV 本身是明文，导入完成后应妥善删除或安全擦除。
 
 ### 7.2 密码生成器（`passwords.py`）
 
@@ -485,9 +517,9 @@ Privacy-vault/
   - `console=True` 必须保留（TUI 需要真实控制台，不能 `--windowed`/`--noconsole`）。
 - `packaging/privacy-vault.ico`：多尺寸 16/24/32/48/64/128/256；`icon.png` 512px 源图。
 - `packaging/version_info.txt`：VSVersionInfo：
-  - CompanyName `Privacy Vault contributors`；FileDescription `Privacy Vault - local encrypted credential vault`；FileVersion / ProductVersion `1.2.0`（`filevers`/`prodvers` `(1,2,0,0)`）；InternalName `PrivacyVault`；OriginalFilename `PrivacyVault.exe`；ProductName `Privacy Vault`；LegalCopyright `MIT License`。
+  - CompanyName `Privacy Vault contributors`；FileDescription `Privacy Vault - local encrypted credential vault`；FileVersion / ProductVersion `1.2.1`（`filevers`/`prodvers` `(1,2,1,0)`）；InternalName `PrivacyVault`；OriginalFilename `PrivacyVault.exe`；ProductName `Privacy Vault`；LegalCopyright `MIT License`。
   - **必须与 `privacy_vault/constants.py` 的 `APP_VERSION` 保持同步**；`tests/test_windows_support.py::PackagingAssetTests` 会强制校验一致。
-- 当前 `APP_VERSION = "1.2.0"`。
+- 当前 `APP_VERSION = "1.2.1"`。
 - 已知限制：单文件冷启动需解压到临时目录（慢约 1–3 秒）；未签名 exe 可能触发 Windows SmartScreen；需在 Windows Terminal 或新版 conhost 运行全部功能。
 
 ### 10.2 构建与本地产物
@@ -626,6 +658,7 @@ permissions:
 - `v1.1.0`：tag 指向 `4c050a3`（PR #3 合并提交）；Release 附件 `PrivacyVault.exe` + `SHA256SUMS.txt`。
 - `v1.2.0`：tag 指向 `f801a05`（PR #4 合并提交）；`main` push 触发的 run `52785040293` 成功；由新增的自动 release job 创建 Release，附件 `PrivacyVault.exe` + `SHA256SUMS.txt`。
 - PR #3（`feat/theme-picker-ci-hardening`）已合并；PR #4（`ci/auto-release-on-main`，自动发布工作流 + `APP_VERSION`/`version_info` 升至 1.2.0 + README 更新）已合并。
+- 后续改动（README 精简、把威胁模型/行式操作细节/开发说明迁入本文档、`APP_VERSION` 与 `version_info.txt` 升至 `1.2.1`）以 PR 提交审核；合并到 `main` 且构建成功后，自动 release job 会创建 `v1.2.1`（合并前不存在该 tag/Release）。本次只改文档与版本号，不改变库格式（`VERSION=2`）与 CLI 行为。
 - CI 动作版本当前使用 major tag（`actions/checkout@v7`、`actions/setup-python@v7`、`actions/upload-artifact@v7`、`actions/download-artifact@v8`、`softprops/action-gh-release@v3`），非 commit SHA 锁定。
 
 ### 11.6 CI 的边界（明确未做的事）
@@ -640,7 +673,7 @@ permissions:
 ## 12. 已知限制与常见坑（给下一位 LLM / 维护者）
 
 1. **绝不读取 `.vault` / `*.vault`**：即使为了调试也不要 `cat`/`hexdump`/`git add`；任何检查用临时目录合成库。
-2. **两个版本号别混淆**：`APP_VERSION`（程序版本，当前 `1.2.0`，驱动 exe 资源与自动 Release tag）≠ `VERSION`（库文件格式版本，`2`，magic `VLT1` + version byte 2）。改 `APP_VERSION` 必须同步 `packaging/version_info.txt`，否则测试失败。
+2. **两个版本号别混淆**：`APP_VERSION`（程序版本，当前 `1.2.1`，驱动 exe 资源与自动 Release tag）≠ `VERSION`（库文件格式版本，`2`，magic `VLT1` + version byte 2）。改 `APP_VERSION` 必须同步 `packaging/version_info.txt`，否则测试失败。
 3. **TUI 与 REPL 分层**：新增业务逻辑放 `service.py`（纯同步、无 input/print/Textual），不要在 `service.py` 导入 Textual 或打印；CLI 与 TUI 共用。`ServiceError` 用本地化 code，界面调用 `.message(lang)`。
 4. **i18n 键完整性**：任何新 `tui.*` / 菜单文案必须同时加中英两套；若新增 TUI 代码里的 `t("...")` 字面量，测试会扫描并校验键集合一致；改 `i18n.py` 后跑全量测试。
 5. **TUI 异步/后台线程**：改密、锁屏验证、导入解析在后台线程；测试等待要检查真实结果/弹窗栈顶状态，不能只等 `_busy` 初值。改主密码/锁屏的失败抖动必须保留。
@@ -654,6 +687,28 @@ permissions:
 13. **Windows 兼容**：无 `termios` 时 `read_menu_choice` 逐行回退；stdout/stderr 非 UTF-8 时 `_configure_std_streams()` 必须保留；测试 `Path.home()` 需保留 `USERPROFILE` 等环境；控制台 exe 必须 `console=True`。
 14. **CI 改动**：若改 `.github/workflows/windows-build.yml`，保持顶层 `contents: read` 与 release job `contents: write` 的最小权限；PR 不应触发 Release；`main` 构建失败不能发布（`needs: build-windows`）；改动自动发布逻辑时同时检查手动 `v*` tag 的版本校验分支；修改 `packaging/privacy-vault.spec` 时同步 `PackagingAssetTests` 的断言。
 15. **测试数量**：新增测试后同步更新本文档第 0 节与第 9 节的 195 计数（如果改动测试文件）；运行全量 `unittest discover` 验证。
+
+### 12.1 威胁模型与已知限制（从 README 迁入）
+
+**能防御什么**：在以下条件成立时，保护静态落盘的密码库不被他人直接读取：
+
+- 库文件及备份文件权限保持 `0600`，存放介质未在锁屏/关机状态下被攻破；
+- 主密码足够强（程序为兼容性允许 2 位硬下限，但短密码在暴力破解面前非常脆弱，程序有明确警告）；
+- 解锁时刻操作系统、Python 解释器与终端未被恶意软件控制（无键盘记录器、无读取进程内存的恶意进程）。
+
+**不能防御什么（必须明确知悉）**：
+
+1. **操作系统已被入侵 / 键盘记录 / 内存读取**：解锁后密钥与条目明文存在于本进程内存中；键盘记录器可直接记录主密码。受 Python 语言限制，字符串 `str` 不可变且可能被 intern 或复制，锁屏、掩码与切界面只能清除界面控件中的显示引用、收回临时揭示，**无法在物理内存上可靠清零（zeroize）所有历史字节**；只有操作系统与解释器不被攻破时才有意义。
+2. **终端滚屏与终端录制**：TUI 模式不会把任何密码打印到终端，使用 Textual 备用屏幕，退出后原终端缓冲区不留密码（但预览/编辑表单内若手动临时揭示或明文编辑密码框，同机窥屏/录屏仍可见）。只有 `--cli` 模式选择“打印到终端”时，密码才会留在终端模拟器的回滚缓冲区（scrollback）里，甚至可能落入 `tmux`/`screen` 日志、终端录制或远程会话记录；`Ctrl+L` 只清理可视屏幕，不一定清除滚屏历史。
+3. **X11 剪贴板共享窗口**：X11 下剪贴板内容对其他运行中的 X11 客户端可读；虽然复制后有 30 秒条件自动清除，但 30 秒内任何同机 X11 程序理论上都能读到该密码，且自动清除只在剪贴板内容未被覆盖时执行。请勿在粘贴到目标密码框之前复制其他内容。
+4. **明文导出文件**：JSON / CSV 导出（无论 TUI 强制勾选知情后导出还是 `--cli` 导出）与浏览器导出的 CSV 都是明文（虽然文件权限加固为 `0600`）。用完请及时安全删除，切勿同步到公共云盘或提交到 Git。
+5. **忘记主密码不可恢复**：本工具没有任何后门或找回机制。请像保管 SSH 私钥一样保管 `.vault` 密文备份，并把主密码记在可靠的离线位置。
+6. **手动锁屏与自动锁定边界**：支持 `F9` 手动锁屏（需重输主密码解锁，连续错 3 次退出码 `2`），但锁屏不会销毁内存中的解密密钥，只遮挡界面与收回临时揭示；本工具不提供空闲自动锁定（长时间离开请按 `F9` 锁屏或 `Ctrl+Q` 退出），不提供云同步，不生成 TOTP 动态验证码，数据模型未预留相关专用字段。TUI 的 `ui.json` 只保存非秘密的键位名（`standard`/`vim`）与配色主题名（Textual 内置主题名），不含任何秘密信息。
+
+### 12.2 备份建议（从 README 迁入）
+
+- 定期复制 `.vault` 密文到离线加密介质（如加密 U 盘）。`.vault` 本身已是 AEAD 密文，复制密文文件不会暴露明文，但仍建议存放在可信介质上。
+- 迁移到 v2 时程序自动生成的 `vault-v1-backup-*.vault` 是原始 v1 密文快照；若未来不再需要回退到 v1，可在确认 v2 数据完好一段时间后自行妥善归档或删除（程序绝不会自动删除它）。
 
 ---
 

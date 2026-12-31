@@ -3,8 +3,8 @@
 # guarded by tests/test_windows_support.py::PackagingAssetTests).
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(1, 2, 0, 0),
-    prodvers=(1, 2, 0, 0),
+    filevers=(1, 2, 1, 0),
+    prodvers=(1, 2, 1, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -20,12 +20,12 @@ VSVersionInfo(
           [
             StringStruct(u'CompanyName', u'Privacy Vault contributors'),
             StringStruct(u'FileDescription', u'Privacy Vault - local encrypted credential vault'),
-            StringStruct(u'FileVersion', u'1.2.0'),
+            StringStruct(u'FileVersion', u'1.2.1'),
             StringStruct(u'InternalName', u'PrivacyVault'),
             StringStruct(u'LegalCopyright', u'MIT License'),
             StringStruct(u'OriginalFilename', u'PrivacyVault.exe'),
             StringStruct(u'ProductName', u'Privacy Vault'),
-            StringStruct(u'ProductVersion', u'1.2.0')
+            StringStruct(u'ProductVersion', u'1.2.1')
           ]
         )
       ]

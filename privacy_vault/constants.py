@@ -1,6 +1,6 @@
 """Format, KDF and security policy constants."""
 
-APP_VERSION = "1.2.0"  # user-facing program version (--version / exe metadata)
+APP_VERSION = "1.2.1"  # user-facing program version (--version / exe metadata)
 MAGIC = b"VLT1"
 VERSION = 2  # vault file format version
 LEGACY_VERSION = 1

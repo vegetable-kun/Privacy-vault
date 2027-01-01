@@ -1,4 +1,4 @@
-# Privacy Vault（Privacy-vault）
+# 私人小金库（Privacy-vault）
 
 Privacy Vault 是一个在本机终端运行的加密凭据管理器。它默认在交互式终端中进入全屏 Textual TUI，也保留了适合脚本、管道或轻量终端的行式 `--cli` 界面。所有凭据只写入一个加密库文件（默认 `~/.vault`，可用 `--vault` 或 `VAULT_PATH` 指定），不需要服务端、账户或网络连接。
 
